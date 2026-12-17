@@ -105,6 +105,12 @@ class IHS: public SelscanStats{
         //static pthread_mutex_t mutex_log;
         int max_extend;
 
+        void writeHeader();
+        void writeRow(int locus, const pair<double, double> &ihh1_ihh0);
+        void writeDetailRow(int locus, const IhhComponents &ihh);
+        void logLocus(int locus, const string &reason);
+        void main_pbwt();
+
         //phased_ihs
         pair<double, double> calc_ehh_unidirection(int locus, bool downstream);
 

@@ -767,6 +767,117 @@ pair<double, double> IHS::calc_ehh_unidirection(int locus, bool downstream){
 
 
 
+void IHS::writeHeader() {
+    if (p.WRITE_DETAILED_IHS && hm->hapData->unphased) {
+        cerr<<"ERROR: Detailed iHS output not supported for unphased data. Please run unphased analysis without --write-detailed-ihs flag."<<endl;
+        exit(1);
+    }
+    *fout << "chr\tid\tpos\tfreq\tihh1\tihh0\t" << (p.CALC_NSL ? "nsl" : "ihs");
+    if (p.WRITE_DETAILED_IHS) {
+        *fout << "\tihh1_left\tihh1_right\tihh0_left\tihh0_right";
+    }
+    *fout << endl;
+}
+
+/// @brief Write the output row of a locus, unless it was skipped.
+void IHS::writeRow(int locus, const pair<double, double> &ihh1_ihh0) {
+    double ihh1 = ihh1_ihh0.first;
+    double ihh0 = ihh1_ihh0.second;
+
+    if(!skipLocus(ihh1_ihh0)){
+        if(hm->hapData->unphased){
+            const double& iHS2 = ihh1;
+            const double& iHS0 = ihh0;
+            double ihs = iHS2 > iHS0 ? iHS2 : 0-iHS0;
+            //std::fixed <<   std::setprecision(6) << 
+            *fout << hm->mapData->mapEntries[locus].chr << "\t" << hm->mapData->mapEntries[locus].locusName << "\t" <<   hm->mapData->mapEntries[locus].physicalPos << "\t"
+                    << hm->hapData->calcFreq(locus) << "\t"
+                    << iHS2 << "\t" << iHS0 <<"\t"<< ihs <<endl;
+                    //<<  hm->mapData->mapEntries[locus].locId << "\t" 
+        }else{  
+            //std::fixed <<   std::setprecision(6) <<  
+            *fout << hm->mapData->mapEntries[locus].chr << "\t" << hm->mapData->mapEntries[locus].locusName << "\t" <<   hm->mapData->mapEntries[locus].physicalPos << "\t"
+                    << hm->hapData->calcFreq(locus) << "\t"
+                    << ihh1 << "\t" << ihh0 <<"\t"<< log10(ihh1/ihh0) <<endl;
+                    //hm->mapData->mapEntries[locus].locId << "\t"
+        }
+    }
+}
+
+/// @brief As writeRow(), for --ihs-detail.
+void IHS::writeDetailRow(int locus, const IhhComponents &ihh) {
+    // Only proceed if locus is valid
+    if (!skipLocus(ihh.derived_right)) {
+        // Total IHH values
+        double ihh1 = ihh.derived_right + ihh.derived_left;
+        double ihh0 = ihh.ancestral_right + ihh.ancestral_left;
+
+        // Derived and ancestral IHH values    
+        const auto& entry = hm->mapData->mapEntries[locus];
+        double freq1 = hm->hapData->calcFreq(locus);
+
+        // Compute unstandardized iHS value
+        double unstandardized_iHS;
+        if (hm->hapData->unphased) {
+            unstandardized_iHS = (ihh1 > ihh0) ? log10(ihh1 / ihh0) : -log10(ihh0 / ihh1); //ihs2==ihh1, ihs0==ihh0
+        } else {
+            unstandardized_iHS = log10(ihh1 / ihh0);
+        }
+
+        *fout << entry.chr << "\t" << entry.locusName << "\t"
+            << entry.physicalPos << "\t"
+            << freq1 << "\t"
+            << ihh1 << "\t"
+            << ihh0 << "\t"
+            << unstandardized_iHS << "\t"
+            << ihh.derived_left << "\t"
+            << ihh.derived_right << "\t"
+            << ihh.ancestral_left << "\t"
+            << ihh.ancestral_right << "\n";
+    }
+}
+
+void IHS::logLocus(int locus, const string &reason) {
+    (*flog) << "WARNING: locus " << hm->mapData->mapEntries[locus].locusName
+            << " (pos " << hm->mapData->mapEntries[locus].physicalPos << ") " << reason << "\n";
+}
+
+/// @brief --algorithm pbwt: same loci and scores as calc_ihh1() and
+/// calc_ihh1_details(), from one PBWT sweep in each direction.
+void IHS::main_pbwt() {
+    const int nloci = hm->mapData->nloci;
+    std::vector<string> reason(nloci);       // why a locus is not a core
+    std::vector<char> isCore(nloci, 0);
+    for (int i = 0; i < nloci; i++) {
+        if (hm->hapData->get_maf(i) == 0) reason[i] = "is monomorphic. Skipping this locus.";
+        else if (hm->hapData->below_maf(i, p.MAF)) reason[i] = "has MAF < " + std::to_string(p.MAF) + ". Skipping this locus.";
+        else if (hm->hapData->get_n_c0(i) == 1 || hm->hapData->get_n_c1(i) == 1) reason[i] = "has minor allele count = 1. Skipping calculation at this locus.";
+        else isCore[i] = 1;
+    }
+
+    const PbwtScan scan = pbwtScan(pbwt::Kind::Single, p.CALC_NSL, max_extend, true, isCore);
+
+    for (int i = 0; i < nloci; i++) {
+        if (!isCore[i]) {
+            logLocus(i, reason[i]);
+            continue;
+        }
+        const pbwt::CoreResult &down = scan.down[i], &up = scan.up[i];
+        logStop(i, down);
+        if (!scored(down)) continue;
+        logStop(i, up);
+        if (!scored(up)) continue;
+
+        if (p.WRITE_DETAILED_IHS) {
+            writeDetailRow(i, {up.v[0], down.v[0], up.v[1], down.v[1]});
+            continue;
+        }
+        const double ihh1 = up.v[0] + down.v[0], ihh0 = up.v[1] + down.v[1];
+        if (ihh1 == 0 || ihh0 == 0) logLocus(i, "has zero ihh. Skipping this locus.");
+        else writeRow(i, {ihh1, ihh0});
+    }
+}
+
 void IHS::main() {
     if(p.CALC_NSL && !p.CALC_IHS){
         this->max_extend = ( p.MAX_EXTEND_NSL <= 0 ) ? physicalDistance(0,hm->hapData->nloci-1,true) : p.MAX_EXTEND_NSL;
@@ -787,21 +898,17 @@ void IHS::main() {
     //     }
     // }
 
+    if (p.ALGORITHM == "pbwt") {
+        writeHeader();
+        main_pbwt();
+        return;
+    }
+
     std::thread progressBarThread(displayProgressBar, std::ref(hm->currentProcessed), hm->hapData->nloci); // Launch the progress bar in a separate thread
     ThreadPool pool(p.numThreads);
 
     if(!p.WRITE_DETAILED_IHS){
-        string ihsornsl = p.CALC_NSL ? "nsl" : "ihs";
-        if(hm->hapData->unphased){
-            *fout << "chr" << "\t" << "id" << "\t" <<   "pos" << "\t"
-                            << "freq" << "\t"
-                            << "ihh1" << "\t" << "ihh0" << "\t"  << ihsornsl  << endl;
-        }else{
-            *fout << "chr" << "\t" << "id" << "\t" <<   "pos" << "\t"
-                            << "freq" << "\t"
-                            << "ihh1" << "\t" << "ihh0" << "\t"  << ihsornsl  << endl;
-        }
-        
+        writeHeader();
         std::vector< std::future<pair<double, double> > > results;
         for(int i = 0; i <  hm->mapData->nloci; ++i) {
 
@@ -824,27 +931,7 @@ void IHS::main() {
         int locus = 0; 
         for(auto && result: results){ // this is a blocking call
             pair<double, double> ihh1_ihh0 = result.get(); 
-            double ihh1 = ihh1_ihh0.first;
-            double ihh0 = ihh1_ihh0.second;
-
-            if(!skipLocus(ihh1_ihh0)){
-                if(hm->hapData->unphased){
-                    const double& iHS2 = ihh1;
-                    const double& iHS0 = ihh0;
-                    double ihs = iHS2 > iHS0 ? iHS2 : 0-iHS0;
-                    //std::fixed <<   std::setprecision(6) << 
-                    *fout << hm->mapData->mapEntries[locus].chr << "\t" << hm->mapData->mapEntries[locus].locusName << "\t" <<   hm->mapData->mapEntries[locus].physicalPos << "\t"
-                            << hm->hapData->calcFreq(locus) << "\t"
-                            << iHS2 << "\t" << iHS0 <<"\t"<< ihs <<endl;
-                            //<<  hm->mapData->mapEntries[locus].locId << "\t" 
-                }else{  
-                    //std::fixed <<   std::setprecision(6) <<  
-                    *fout << hm->mapData->mapEntries[locus].chr << "\t" << hm->mapData->mapEntries[locus].locusName << "\t" <<   hm->mapData->mapEntries[locus].physicalPos << "\t"
-                            << hm->hapData->calcFreq(locus) << "\t"
-                            << ihh1 << "\t" << ihh0 <<"\t"<< log10(ihh1/ihh0) <<endl;
-                            //hm->mapData->mapEntries[locus].locId << "\t"
-                }
-            }
+            writeRow(locus, ihh1_ihh0);
 
             locus++;
             hm->currentProcessed++;
@@ -854,14 +941,7 @@ void IHS::main() {
     }
 
     if(p.WRITE_DETAILED_IHS){
-        string ihsornsl = p.CALC_NSL ? "nsl" : "ihs";
-        if(hm->hapData->unphased){
-            cerr<<"ERROR: Detailed iHS output not supported for unphased data. Please run unphased analysis without --write-detailed-ihs flag."<<endl;
-            exit(1);
-        }
-        *fout <<    "chr" << "\t" << "id" << "\t" <<   "pos" << "\t"
-                            << "freq" << "\t" << "ihh1" << "\t" << "ihh0" << "\t"  << ihsornsl << "\t"
-                            << "ihh1_left" << "\t" << "ihh1_right" << "\t" << "ihh0_left" << "\t" << "ihh0_right" << endl;
+        writeHeader();
         std::vector< std::future<IhhComponents> > results;
         for(int i = 0; i <  hm->mapData->nloci; ++i) {
             results.emplace_back(
@@ -876,35 +956,7 @@ void IHS::main() {
         for(auto && result: results){ // this is a blocking call
             IhhComponents ihh = result.get();
 
-            // Only proceed if locus is valid
-            if (!skipLocus(ihh.derived_right)) {
-                // Total IHH values
-                double ihh1 = ihh.derived_right + ihh.derived_left;
-                double ihh0 = ihh.ancestral_right + ihh.ancestral_left;
-
-                // Derived and ancestral IHH values    
-                const auto& entry = hm->mapData->mapEntries[locus];
-                double freq1 = hm->hapData->calcFreq(locus);
-
-                // Compute unstandardized iHS value
-                double unstandardized_iHS;
-                if (hm->hapData->unphased) {
-                    unstandardized_iHS = (ihh1 > ihh0) ? log10(ihh1 / ihh0) : -log10(ihh0 / ihh1); //ihs2==ihh1, ihs0==ihh0
-                } else {
-                    unstandardized_iHS = log10(ihh1 / ihh0);
-                }
-
-                *fout << entry.chr << "\t" << entry.locusName << "\t"
-                    << entry.physicalPos << "\t"
-                    << freq1 << "\t"
-                    << ihh1 << "\t"
-                    << ihh0 << "\t"
-                    << unstandardized_iHS << "\t"
-                    << ihh.derived_left << "\t"
-                    << ihh.derived_right << "\t"
-                    << ihh.ancestral_left << "\t"
-                    << ihh.ancestral_right << "\n";
-            }
+            writeDetailRow(locus, ihh);
             locus++;
             hm->currentProcessed++;
             assert(locus<=hm->mapData->nloci);

@@ -60,7 +60,7 @@ SRCS := selscan-main.cpp selscan-cli.cpp selscan-data.cpp param_t.cpp \
         norm.cpp gene.cpp binom.cpp gzstream.cpp thread_pool.cpp \
         hapmap/hapdata.cpp hapmap/mapdata.cpp hapmap/bitset.cpp \
         stats/ehh.cpp stats/ehh12.cpp stats/ihs.cpp stats/ihh12.cpp \
-        stats/pi.cpp stats/xpihh.cpp $(PBWT_SRCS)
+        stats/pi.cpp stats/xpihh.cpp $(PBWT_SRCS) pbwt/pbwt_scan.cpp
 BUILD := build
 OBJS := $(SRCS:%.cpp=$(BUILD)/%.o)
 BIN := selscan$(EXE)

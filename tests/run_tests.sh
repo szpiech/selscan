@@ -123,7 +123,16 @@ compare_table() {
     if [ "$REGEN" = 1 ]; then gzip -n -c "$actual" > "$golden"; pass "$name (recorded $gname.tsv.gz)"; return; fi
     if [ ! -f "$golden" ]; then fail "$name" "no golden $gname.tsv.gz (run --regen)"; return; fi
     local report
-    report=$(awk -v rtol="$RTOL" -v nohdr="$nohdr" '
+    report=$(table_diff <(gzip -dc "$golden") "$actual" "$nohdr")
+    if [ -z "$report" ]; then pass "$name"; else fail "$name" "$report"; fi
+}
+
+# table_diff <expected> <actual> [noheader] : prints how the tables differ, or
+# nothing. A float within ATOL of the expected value is equal; the default is
+# 0, and only the pbwt checks set it (scores that are zero up to rounding).
+ATOL=0
+table_diff() {
+    awk -v rtol="$RTOL" -v atol="$ATOL" -v nohdr="${3:-}" '
         function isnum(x) { return (x ~ /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/) }
         function isint(x) { return (x ~ /^[+-]?[0-9]+$/) }
         FNR==NR {
@@ -140,6 +149,8 @@ compare_table() {
                 e=E[FNR,i]; a=$i
                 if (e==a) continue
                 if (!isnum(e) || !isnum(a) || (isint(e) && isint(a))) { diffcol[i]++; if (!(i in first)) first[i]=FNR; continue }
+                d = e-a; if (d<0) d=-d
+                if (d <= atol) continue
                 d = (e==0) ? (a==0?0:1) : (e-a)/e; if (d<0) d=-d
                 if (d > maxd[i]) maxd[i]=d
                 if (d > rtol) { diffcol[i]++; if (!(i in first)) first[i]=FNR }
@@ -154,8 +165,30 @@ compare_table() {
                 msg = msg sprintf("%s: %d rows differ, first at line %d (max rel %.3g); ", ename[i], diffcol[i], first[i], maxd[i])
             if (msg != "") print msg
         }
-    ' <(gzip -dc "$golden") "$actual")
-    if [ -z "$report" ]; then pass "$name"; else fail "$name" "$report"; fi
+    ' "$1" "$2"
+}
+
+# same_scores <check> <classic.out> <pbwt.out>
+same_scores() {
+    if [ ! -s "$2" ] || [ ! -s "$3" ]; then fail "$1" "missing output"; return; fi
+    local report
+    report=$(ATOL=1e-9; table_diff "$2" "$3")
+    if [ -z "$report" ]; then pass "$1"; else fail "$1" "$report"; fi
+}
+
+# both <check> <output-suffix> args... : run with each algorithm; the exit
+# status and the scores must agree, and at least one core must be scored
+# (unless MAY_BE_EMPTY is set).
+MAY_BE_EMPTY=
+both() {
+    local name="$1" out="$2" rc; shift 2
+    rm -f "bc.$out" "bp.$out"
+    run bc.log "$@" --algorithm classic --out bc; rc=$RC
+    run bp.log "$@" --algorithm pbwt --out bp
+    if [ "$RC" -ne "$rc" ]; then fail "$name" "exit $RC with pbwt, $rc with classic"; return; fi
+    if [ "$rc" -ne 0 ] && [ -n "$MAY_BE_EMPTY" ]; then pass "$name (exit $rc)"; return; fi
+    if [ -z "$MAY_BE_EMPTY" ] && [ "$(wc -l < "bc.$out")" -lt 2 ]; then fail "$name" "classic scored no core"; return; fi
+    same_scores "$name" "bc.$out" "bp.$out"
 }
 
 # identical <check> <a> <b> : byte-identical outputs
@@ -172,7 +205,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm"
+algorithm pbwt-ihs"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -238,7 +271,16 @@ golden() {
     # the exit status is checked separately so the two failures are distinct.
     if [ "$RC" -ne 0 ]; then fail "status:$name" "exit $RC"; else pass "status:$name"; fi
     compare_table "golden:$name" "g_$name.$out" "$name" "$nohdr"
+    # The same table must come out of --algorithm pbwt. Goldens are recorded
+    # from the classic algorithm only.
+    case " $(echo $PBWT_CASES) " in *" $name "*) ;; *) return 0 ;; esac
+    [ "$REGEN" = 1 ] && return 0
+    run "b_$name.log" "$@" --algorithm pbwt --out "b_$name"
+    if [ "$RC" -ne 0 ]; then fail "status:pbwt:$name" "exit $RC"; else pass "status:pbwt:$name"; fi
+    local ATOL=1e-9
+    compare_table "pbwt:$name" "b_$name.$out" "$name" "$nohdr"
 }
+PBWT_CASES="ihs ihs-detail ihs-alt ihs-keep nsl ihs-hap nsl-thap ihs-tped ihs-gap nsl-gap ihs-gap100 nsl-gap100"
 
 golden ihs            ihs.out          -- --ihs --vcf p1.vcf.gz --pmap
 golden ihs-detail     ihs.out          -- --ihs --ihs-detail --vcf p1.vcf.gz --pmap
@@ -1083,6 +1125,59 @@ if selected algorithm; then
     identical "algorithm:pi-unchanged" al_p.pi.100bp.out al_q.pi.100bp.out
     if [ "$rc" -eq 0 ] && grep -q 'NOTE: --ehh, --ehh12 and --pi do not use the PBWT' al_q.pi.log; then pass "algorithm:note"
     else fail "algorithm:note" "exit $rc, or no NOTE in the log"; fi
+fi
+
+# first <n> rows / loci of the example haplotypes
+first_loci() { awk -v n="$1" '{ for (i=1;i<=n;i++) printf "%s%s", $i, (i<n ? " " : "\n") }' example.hap > "few$1.hap"; head -n "$1" example.map > "few$1.map"; }
+
+if selected pbwt-ihs; then
+    X2="--map example2.map"
+    for st in ihs nsl; do
+        both "pbwt-ihs:trunc-ok:$st" $st.out --$st --trunc-ok --hap example.hap --map example.map
+        # nSL has no cutoff, so without a limit every core reaches the edge
+        MAY_BE_EMPTY=$([ $st = nsl ] && echo 1) \
+        both "pbwt-ihs:no-limit:$st" $st.out --$st --max-extend 0 --max-extend-nsl 0 --threads 4 --hap example.hap --map example.map
+        both "pbwt-ihs:no-limit-trunc:$st" $st.out --$st --trunc-ok --max-extend 0 --max-extend-nsl 0 --threads 4 --hap example.hap --map example.map
+        both "pbwt-ihs:short-limit:$st" $st.out --$st --max-extend 20000 --max-extend-nsl 5 --threads 4 --hap example.hap --map example.map
+        both "pbwt-ihs:maf0:$st" $st.out --$st --maf 0 --keep-low-freq --hap example.hap --map example.map
+        both "pbwt-ihs:cutoff0.5:$st" $st.out --$st --cutoff 0.5 --hap example.hap --map example.map
+        for n in 63 64 65; do
+            head -n $n example2.p1.hap > rows$n.hap
+            both "pbwt-ihs:$n-haplotypes:$st" $st.out --$st --hap rows$n.hap $X2
+        done
+        for n in 2 4 6; do
+            head -n $n example.hap > rows$n.hap
+            MAY_BE_EMPTY=1 both "pbwt-ihs:$n-haplotypes:$st" $st.out --$st --trunc-ok --hap rows$n.hap --map example.map
+        done
+        # few haplotypes become unique before any other stop rule applies
+        head -n 12 example.hap > rows12.hap
+        both "pbwt-ihs:all-unique:$st" $st.out --$st --max-extend 0 --max-extend-nsl 0 --hap rows12.hap --map example.map
+        both "pbwt-ihs:all-unique-alt:$st" $st.alt.out --$st --alt --max-extend 0 --max-extend-nsl 0 --hap rows12.hap --map example.map
+        for n in 1 2 3; do
+            first_loci $n
+            MAY_BE_EMPTY=1 both "pbwt-ihs:$n-loci:$st" $st.out --$st --trunc-ok --hap few$n.hap --map few$n.map
+        done
+        run x1.log --$st --algorithm pbwt --threads 1 --hap example.hap --map example.map --out x1
+        run x4.log --$st --algorithm pbwt --threads 4 --hap example.hap --map example.map --out x4
+        identical "pbwt-ihs:threads:$st" x1.$st.out x4.$st.out
+        run w1.log --$st --hap example.hap --map gap.map --out w1
+        run w2.log --$st --algorithm pbwt --hap example.hap --map gap.map --out w2
+        grep ^WARNING w1.$st.log | sort > w1.txt; grep ^WARNING w2.$st.log | sort > w2.txt
+        identical "pbwt-ihs:warnings:$st" w1.txt w2.txt
+    done
+    for keep in "" "--keep-low-freq"; do
+        run m.log --ihs --nsl --algorithm pbwt --vcf p1.vcf.gz --pmap $keep --out bm
+        for st in ihs nsl; do
+            run s.log --$st --algorithm pbwt --vcf p1.vcf.gz --pmap $keep --out bs
+            identical "pbwt-ihs:multistat:$st$keep" bm.$st.out bs.$st.out
+        done
+    done
+    echo '{"params": [{"algorithm": "classic"}, {"algorithm": "pbwt"}, {"algorithm": "pbwt", "maf": 0.2}, {"algorithm": "classic", "maf": 0.2}]}' > alg.json
+    run j.log --ihs --vcf p1.vcf.gz --pmap --multi-param alg.json --out bj
+    same_scores "pbwt-ihs:multiparam" bj.pconfig0.ihs.out bj.pconfig1.ihs.out
+    same_scores "pbwt-ihs:multiparam-maf" bj.pconfig3.ihs.out bj.pconfig2.ihs.out
+    if grep -qx "Algorithm: pbwt" bj.pconfig1.ihs.log 2>/dev/null || grep -rqx "Algorithm: pbwt" bj*.log; then pass "pbwt-ihs:multiparam-used"
+    else fail "pbwt-ihs:multiparam-used" "no log names pbwt"; fi
 fi
 
 # ---------------------------------------------------------------- summary

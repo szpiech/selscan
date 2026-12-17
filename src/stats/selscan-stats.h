@@ -6,6 +6,7 @@
 #include "../binom.h"
 #include "groupsplit.h"
 #include "../selscan-data.h"
+#include "../pbwt/pbwt_scan.h"
 #include <assert.h>
 #include <cstring>
 
@@ -191,6 +192,55 @@ class SelscanStats {
             //flog->close();
         }
         
+
+        // --- shared by the statistics that can use --algorithm pbwt ---
+
+        /// The sites haplotypes are extended over. filterMaf leaves out the
+        /// low-MAF sites that the loader kept for another statistic.
+        std::vector<pbwt::SiteInfo> pbwtSites(bool filterMaf){
+            std::vector<pbwt::SiteInfo> sites;
+            for (int i = 0; i < hm->mapData->nloci; i++){
+                if (filterMaf && p.MULTI_MAF && p.SKIP && hm->hapData->below_maf(i, p.MAF)) continue;
+                const MapEntry &m = hm->mapData->mapEntries[i];
+                sites.push_back({i, m.physicalPos, m.geneticPos});
+            }
+            return sites;
+        }
+
+        struct PbwtScan { std::vector<pbwt::CoreResult> down, up; };
+
+        /// Extends every core both ways. siteCount is true for nSL and XP-nSL:
+        /// distances and max_extend then count sites.
+        PbwtScan pbwtScan(pbwt::Kind kind, bool siteCount, int max_extend, bool filterMaf, const std::vector<char> &isCore){
+            const pbwt::AxisOptions axis = {p.SCALE_PARAMETER, p.MAX_GAP, siteCount, siteCount, max_extend};
+            std::atomic<int> progress(0);
+            const pbwt::ScanOptions opt = {kind, siteCount, p.ALT, p.WAGH, p.TRUNC, p.EHH_CUTOFF, numThreads, &progress};
+            const std::vector<pbwt::SiteInfo> sites = pbwtSites(filterMaf);
+            const HapData* pop2 = kind == pbwt::Kind::Cross ? hm->hapData2.get() : nullptr;
+            std::thread bar(displayProgressBar, std::ref(progress), 2 * int(sites.size()));
+            PbwtScan r;
+            r.down = pbwt::scanDirection(*hm->hapData, pop2, pbwt::SweepAxis(sites, true, axis), isCore, opt);
+            r.up = pbwt::scanDirection(*hm->hapData, pop2, pbwt::SweepAxis(sites, false, axis), isCore, opt);
+            bar.join();
+            return r;
+        }
+
+        static bool scored(const pbwt::CoreResult &r){
+            return r.stop == pbwt::Stop::Ok || r.stop == pbwt::Stop::EdgeTruncated;
+        }
+
+        /// Logs why an extension failed or was cut short, in the words of the
+        /// classic kernels.
+        void logStop(int locus, const pbwt::CoreResult &r){
+            const MapEntry &m = hm->mapData->mapEntries[locus];
+            if (r.stop == pbwt::Stop::Gap){
+                (*flog) << "WARNING: Reached a gap of " << r.gapBp << "bp > " << p.MAX_GAP
+                        << "bp. Skipping calculation at position " << m.physicalPos << " id: " << m.locusName << "\n";
+            }else if (r.stop == pbwt::Stop::Edge || r.stop == pbwt::Stop::EdgeTruncated){
+                (*flog) << "WARNING: Reached chromosome edge before EHH decayed below " << p.EHH_CUTOFF << ". position: "
+                        << m.physicalPos << " id: " << m.locusName << (p.TRUNC ? "" : " Skipping calculation.") << "\n";
+            }
+        }
 
         double static readTimer() {
             return clock() / (double) CLOCKS_PER_SEC;
