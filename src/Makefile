@@ -2,6 +2,7 @@
 #
 #   make            build ./selscan
 #   make check      build, then run the regression suite in ../tests
+#   make unit       build and run the unit tests of src/pbwt (part of check)
 #   make install    copy selscan to $(PREFIX)/bin (PREFIX defaults to /usr/local)
 #   make clean      remove the build directory and the binary
 #
@@ -54,11 +55,12 @@ else
 endif
 override LDLIBS += $(SYSLIBS) -pthread
 
+PBWT_SRCS := pbwt/pbwt.cpp pbwt/ehh_curve.cpp
 SRCS := selscan-main.cpp selscan-cli.cpp selscan-data.cpp param_t.cpp \
         norm.cpp gene.cpp binom.cpp gzstream.cpp thread_pool.cpp \
         hapmap/hapdata.cpp hapmap/mapdata.cpp hapmap/bitset.cpp \
         stats/ehh.cpp stats/ehh12.cpp stats/ihs.cpp stats/ihh12.cpp \
-        stats/pi.cpp stats/xpihh.cpp
+        stats/pi.cpp stats/xpihh.cpp $(PBWT_SRCS)
 BUILD := build
 OBJS := $(SRCS:%.cpp=$(BUILD)/%.o)
 BIN := selscan$(EXE)
@@ -75,7 +77,22 @@ $(BUILD)/%.o: %.cpp
 # header dependencies written by -MMD
 -include $(OBJS:.o=.d)
 
-check: $(BIN)
+UNIT := $(BUILD)/pbwt_unit$(EXE)
+UNIT_OBJS := $(BUILD)/pbwt_unit.o $(PBWT_SRCS:%.cpp=$(BUILD)/%.o)
+
+$(BUILD)/pbwt_unit.o: ../tests/pbwt_unit.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
+
+$(UNIT): $(UNIT_OBJS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+-include $(BUILD)/pbwt_unit.d
+
+unit: $(UNIT)
+	$(UNIT)
+
+check: $(BIN) unit
 	../tests/run_tests.sh --bin ./$(BIN)
 
 install: $(BIN)
@@ -85,4 +102,4 @@ install: $(BIN)
 clean:
 	rm -rf $(BUILD) $(BIN)
 
-.PHONY: all check install clean
+.PHONY: all unit check install clean
