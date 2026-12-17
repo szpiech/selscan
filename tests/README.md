@@ -7,7 +7,9 @@ cd src && make check                         # build, then run the suite on ./se
 ./tests/run_tests.sh --regen                 # re-record tests/expected/ (see below)
 ```
 
-Runtime is about 20 s on a laptop. Needs only bash, awk, gzip, cmp and diff.
+Runtime is about 90 s on a laptop. Needs only bash, awk, gzip, cmp and diff.
+`make check` first builds and runs `pbwt_unit.cpp`, which compares the code in
+`src/pbwt/` with brute-force counts on random matrices (`make unit` runs it alone).
 
 ## What is checked
 
@@ -27,6 +29,12 @@ Runtime is about 20 s on a laptop. Needs only bash, awk, gzip, cmp and diff.
   output; the same data as TPED and as VCF give identical results; single-bin
   normalisation is linear and writes every row; frequency-1.0 loci are excluded
   from iHS normalisation and reported.
+- **pbwt**: `--algorithm pbwt` gives the rows and scores of `classic`. Each case
+  in `PBWT_CASES` is also compared with its golden, and the `pbwt-*` cases run
+  both algorithms on the harder settings (no limits, very few haplotypes or
+  loci, gaps, all haplotypes unique) and compare the scores and the WARNING
+  lines of the log. Floats may also differ by 1e-9 absolute, for scores that
+  are zero up to rounding. Goldens are only ever recorded from `classic`.
 - **status**: bad input exits 1 with a message rather than crashing.
 
 Fixtures (a map with an inserted gap, VCFs with planted fixed differences, TPED
@@ -48,3 +56,26 @@ commit that intentionally changes output re-records the affected goldens with
 `norm-*` goldens are computed from the recorded statistic tables (not from a
 fresh run), so a change to a statistic only moves its own golden, unless it
 changes a table that norm reads; regenerate both in that case.
+
+## PBWT benchmark
+
+```
+./tests/bench_pbwt.sh                        # 2,000 haplotypes x 20,000 loci
+./tests/bench_pbwt.sh --haps 200 --loci 4000 --reps 1
+```
+
+times `--algorithm pbwt` against `classic` on mosaics of the example haplotypes
+(`make_mosaic.py`, seed 1) and exits 1 if any score differs. It needs python3
+and is not part of `make check`.
+
+Whole runs, file reading included, best of 3, on an Apple M5 Ultra (36 cores;
+Apple clang 21.0.0, `-O3`), 17 December 2026. All scores agreed. Runs of
+`pbwt` and of `classic` iHS and nSL include up to 0.1 s of waiting for the
+progress bar.
+
+| | classic, 1 thread | pbwt, 1 thread | classic, 8 threads | pbwt, 8 threads |
+|---|---|---|---|---|
+| iHS | 7.76 s, 16 MB | 0.65 s, 12 MB | 1.26 s, 18 MB | 0.32 s, 14 MB |
+| nSL | 5.95 s, 16 MB | 0.53 s, 12 MB | 1.04 s, 17 MB | 0.31 s, 14 MB |
+| iHH12 | 3.57 s, 16 MB | 0.53 s, 13 MB | 0.64 s, 17 MB | 0.31 s, 14 MB |
+| XP-EHH (2 x 1,000) | 6.67 s, 18 MB | 0.64 s, 18 MB | 1.21 s, 21 MB | 0.42 s, 21 MB |
