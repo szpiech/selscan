@@ -78,17 +78,22 @@ class IHH12_ehh_data{
 
     void initialize_core(bool ALT){
         if(n_c[1] == 0 || n_c[0] == 0){
-            //cout<<"WARNING: cannot use this as core"<<endl;
+            // Monomorphic core (--maf 0): one group. It used to count two, one
+            // of them empty, so the all-unique stop (totgc == nhaps) came one
+            // group early, or was missed when a site split two groups at once,
+            // after which splits were written past the end of group_count.
+            group_count[0] = nhaps;
+            totgc = 1;
+        }else{
+            group_count[1] = n_c[1];
+            group_count[0] = n_c[0];
+            totgc = 2;
+
+            ACTION_ON_ALL_SET_BITS(v, {
+                isDerived[set_bit_pos] = true;
+                group_id[set_bit_pos] = 1;
+            });
         }
-
-        group_count[1] = n_c[1];
-        group_count[0] = n_c[0];
-        totgc+=2;
-
-        ACTION_ON_ALL_SET_BITS(v, {
-            isDerived[set_bit_pos] = true;
-            group_id[set_bit_pos] = 1;
-        });
 
         curr_ehh_before_norm = (ALT?   square_alt(n_c[0]) +  square_alt(n_c[1]) :  twice_num_pair(n_c[0]) + twice_num_pair(n_c[1])); 
         prev_ehh_before_norm = curr_ehh_before_norm;

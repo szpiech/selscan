@@ -1277,14 +1277,31 @@ if selected pbwt-ihh12; then
     head -n 12 example.hap > rows12.hap
     both "pbwt-ihh12:all-unique" $e --ihh12 --cutoff 0.001 --max-extend 0 --hap rows12.hap --map example.map
     both "pbwt-ihh12:all-unique-alt" ihh12.alt.out --ihh12 --alt --cutoff 0.001 --max-extend 0 --hap rows12.hap --map example.map
-    # Monomorphic cores, which only --maf 0 keeps, count one group more. Here
-    # every 7th locus is one, and the others are singletons, so groups split off
-    # one at a time (the classic kernel overruns its array if two do at the end).
+    # Monomorphic cores, which only --maf 0 keeps. Here every 7th locus is one,
+    # and the others are singletons, so groups split off one at a time.
     awk 'BEGIN { for (h=1;h<=6;h++) for (l=1;l<=42;l++) printf "%d%s", (l % 7 == h), (l < 42 ? " " : "\n") }' > mono.hap
     head -n 42 example.map > mono.map
     both "pbwt-ihh12:monomorphic" $e --ihh12 --maf 0 --keep-low-freq --cutoff 0.001 --max-extend 0 --hap mono.hap --map mono.map
     if awk -F'\t' 'NR>1 && $4==0 {n++} END {exit !n}' bc.$e; then pass "pbwt-ihh12:monomorphic-scored"
     else fail "pbwt-ihh12:monomorphic-scored" "no monomorphic core in the table"; fi
+    # On real haplotypes two groups can split at the last site. A monomorphic
+    # core used to start with two groups instead of one, so the classic kernel
+    # missed its all-unique stop and wrote past an array (crash, or wrong scores).
+    for n in 6 8 12; do for src in head tail; do
+        $src -n $n example.hap > mr.hap
+        both "ihh12-monomorphic:$src$n" $e --ihh12 --maf 0 --keep-low-freq --cutoff 0.001 --max-extend 0 --trunc-ok --hap mr.hap --map example.map
+        if [ "$RC" -eq 0 ]; then pass "ihh12-monomorphic:$src$n-status"; else fail "ihh12-monomorphic:$src$n-status" "exit $RC"; fi
+    done; done
+    # The extension from the monomorphic core at locus 21 (index 20) of mono.hap
+    # ends where all 6 haplotypes are unique, 5 sites away on each side. Going
+    # outwards, the groups split 6 -> 5+1 -> 4+1+1 ... so EHH12 at offset t < 5
+    # has the numerator (6-t)(5-t) + 2(6-t), and 2 at offset 5; over 30.
+    awk 'BEGIN { split("30 30 20 12 6 2", x, " ") } { g[NR-1] = $3 } END {
+        for (t = 1; t <= 5; t++) s += ((x[t] + x[t+1]) / 60) * ((g[20+t] - g[20+t-1]) + (g[20-t+1] - g[20-t])); printf "%.6g\n", s }' mono.map > want.txt
+    run mo.log --ihh12 --maf 0 --keep-low-freq --cutoff 0.001 --max-extend 0 --hap mono.hap --map mono.map --out mo
+    got=$(awk -F'\t' 'NR>1 && $2=="Locus20" {print $5}' mo.$e)
+    if awk -v g="${got:-x}" -v w="$(cat want.txt)" 'BEGIN { d = g - w; if (d < 0) d = -d; exit !(g != "x" && d <= 2e-5 * w) }'; then pass "ihh12-monomorphic:by-hand"
+    else fail "ihh12-monomorphic:by-hand" "got '$got', expected $(cat want.txt)"; fi
     for n in 1 2 3; do
         first_loci $n
         MAY_BE_EMPTY=1 both "pbwt-ihh12:$n-loci" $e --ihh12 --trunc-ok --hap few$n.hap --map few$n.map

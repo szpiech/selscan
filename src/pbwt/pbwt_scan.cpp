@@ -262,10 +262,6 @@ private:
     }
 
     CoreResult ihh12(const Pbwt& pbwt, int q, int cap, int limit, int& lastT) {
-        // selscan counts one group too many at a monomorphic core, so there it
-        // stops when all haplotypes but two are unique.
-        const int n1 = pop1.hapEntries[axis.locus(q)].hapbitset->num_1s;
-        const int allUnique = n1 == 0 || n1 == M ? M - 1 : M;
         const double norm = normalizer(M, opt.alt);
         const int T = findStop(q, cap, limit, lastT, [&](int c) {
             ehh12Curve(pbwt.div(), q, c, groups);
@@ -274,7 +270,7 @@ private:
             int unique = NO_STOP;
             for (size_t i = 0; i < groups.offset.size(); i++) {
                 ehh0.value[i] = (homozygosity(groups.pairs[i], M, opt.alt) + 2.0 * groups.top1[i] * groups.top2[i]) / norm;
-                if (unique == NO_STOP && groups.groups[i] >= allUnique) unique = std::max(1, groups.offset[i]);
+                if (unique == NO_STOP && groups.groups[i] == M) unique = std::max(1, groups.offset[i]);
             }
             return std::min(firstAtOrBelow(ehh0, opt.cutoff), unique);
         });
