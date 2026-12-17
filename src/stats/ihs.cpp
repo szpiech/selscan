@@ -4,6 +4,7 @@
 #include <set>
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <pthread.h>
 
 /**
@@ -872,14 +873,25 @@ void IHS::main_pbwt() {
             continue;
         }
         const pbwt::CoreResult &down = scan.down[i], &up = scan.up[i];
+        const double iHH2 = up.v[0] + down.v[0], iHH0 = up.v[1] + down.v[1];      // derived, ancestral
+        const double ciHH2 = up.v[2] + down.v[2], ciHH0 = up.v[3] + down.v[3];    // unphased only
+
+        // The sign of an unphased score depends on which of two log ratios is
+        // larger. When they are equal, rounding decides, and only the classic
+        // sums round as the classic algorithm does. It also writes the log
+        // messages of the locus. It needs three individuals to run safely.
+        if (unphased && nhaps >= 3 && scored(down) && scored(up)
+            && std::fabs(log10(iHH2 / ciHH2) - log10(iHH0 / ciHH0)) < 1e-9) {
+            writeRow(i, calc_ihh1(i));
+            continue;
+        }
+
         logStop(i, down);
         if (!scored(down)) continue;
         logStop(i, up);
         if (!scored(up)) continue;
 
         if (unphased) {        // --ihs-detail is refused by writeHeader()
-            const double iHH2 = up.v[0] + down.v[0], iHH0 = up.v[1] + down.v[1];
-            const double ciHH2 = up.v[2] + down.v[2], ciHH0 = up.v[3] + down.v[3];
             const char* zero = iHH2 == 0 ? "iHH2" : ciHH2 == 0 ? "ciHH2" : iHH0 == 0 ? "iHH0" : ciHH0 == 0 ? "ciHH0" : nullptr;
             if (zero) logLocus(i, string("has ") + zero + " = 0. Skipping this locus.");
             else writeRow(i, {log10(iHH2 / ciHH2), log10(iHH0 / ciHH0)});
@@ -889,9 +901,8 @@ void IHS::main_pbwt() {
             writeDetailRow(i, {up.v[0], down.v[0], up.v[1], down.v[1]});
             continue;
         }
-        const double ihh1 = up.v[0] + down.v[0], ihh0 = up.v[1] + down.v[1];
-        if (ihh1 == 0 || ihh0 == 0) logLocus(i, "has zero ihh. Skipping this locus.");
-        else writeRow(i, {ihh1, ihh0});
+        if (iHH2 == 0 || iHH0 == 0) logLocus(i, "has zero ihh. Skipping this locus.");
+        else writeRow(i, {iHH2, iHH0});
     }
 }
 

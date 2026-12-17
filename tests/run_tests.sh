@@ -1160,10 +1160,14 @@ if selected pbwt-unphased; then
         both "pbwt-unphased:cutoff0.5:$st" $st.out $S --cutoff 0.5 $EX
         both "pbwt-unphased:short-limit:$st" $st.out $S --max-extend 20000 --max-extend-nsl 5 --threads 4 $EX
         both "pbwt-unphased:no-limit-trunc:$st" $st.out $S --trunc-ok --max-extend 0 --max-extend-nsl 0 --threads 4 $EX
-        for n in 2 4 6; do
+        for n in 2 4 6 8; do
             head -n $n example.hap > rows$n.hap
             MAY_BE_EMPTY=1 both "pbwt-unphased:$n-haplotypes:$st" $st.out $S --hap rows$n.hap --map example.map
             MAY_BE_EMPTY=1 both "pbwt-unphased:$n-haplotypes-trunc:$st" $st.out $S --trunc-ok --hap rows$n.hap --map example.map
+            # with few individuals, the two log ratios of a score are sometimes
+            # equal, and rounding decides its sign
+            grep ^WARNING bc.$st.log | sort > w1.txt; grep ^WARNING bp.$st.log | sort > w2.txt
+            identical "pbwt-unphased:$n-haplotypes-warnings:$st" w1.txt w2.txt
         done
         # few individuals become unique before any other stop rule applies
         head -n 24 example.hap > rows24.hap
