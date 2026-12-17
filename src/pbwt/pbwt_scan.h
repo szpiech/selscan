@@ -27,6 +27,7 @@
 #ifndef __PBWT_SCAN_H__
 #define __PBWT_SCAN_H__
 
+#include <array>
 #include <atomic>
 #include <vector>
 
@@ -49,19 +50,20 @@ struct ScanOptions {
     bool alt, wagh, trunc;         // --alt, --wagh, --trunc-ok
     double cutoff;                 // --cutoff
     int threads;
-    std::atomic<int>* progress = nullptr;   // grows to the number of sites of the axis
+    std::atomic<int>* progress = nullptr;   // grows to the number of sites of both axes
 };
 
-// Extends every core in one direction. The result is indexed by locus, as is
-// isCore; every core must be a site of the axis. pop2 is nullptr except for
+// Extends every core in both directions. result[0] is that of the axis down and
+// result[1] that of up, each indexed by locus, as is isCore; every core must be
+// a site of both axes. pop2 is nullptr except for
 // Kind::Cross. The result does not depend on the number of threads.
 // v holds, by kind:
 //   Single          iHH1, iHH0
 //   SingleUnphased  iHH2, iHH0, ciHH2, ciHH0
 //   Cross           population 1, population 2
 //   Ihh12           iHH12
-std::vector<CoreResult> scanDirection(const HapData& pop1, const HapData* pop2,
-    const SweepAxis& axis, const std::vector<char>& isCore, const ScanOptions& opt);
+std::array<std::vector<CoreResult>, 2> scanBothDirections(const HapData& pop1, const HapData* pop2,
+    const SweepAxis& down, const SweepAxis& up, const std::vector<char>& isCore, const ScanOptions& opt);
 
 }
 

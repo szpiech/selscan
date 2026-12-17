@@ -263,12 +263,43 @@ static void testScanProgress(int threads, bool cores) {
     a.maxExtend = 100000;
     std::atomic<bool> done(false);
     bool between = false;
-    std::thread watch([&] { while (!done) { const int x = progress; if (x > 0 && x < L) between = true; } });
-    pbwt::scanDirection(pop, nullptr, pbwt::SweepAxis(sites, true, a), vector<char>(L, cores), opt);
+    std::thread watch([&] { while (!done) { const int x = progress; if (x > 0 && x < 2 * L) between = true; } });
+    pbwt::scanBothDirections(pop, nullptr, pbwt::SweepAxis(sites, true, a), pbwt::SweepAxis(sites, false, a), vector<char>(L, cores), opt);
     done = true;
     watch.join();
-    CHECK(progress == L);
+    CHECK(progress == 2 * L);
     if (cores) CHECK(between);
+}
+
+// The blocks of a scan depend on the number of threads; its results do not.
+static void testScanThreads(int maxExtend) {
+    const int M = 40, L = 20000;
+    HapData pop;
+    pop.initHapData(M, L);
+    vector<pbwt::SiteInfo> sites;
+    for (int l = 0; l < L; l++) {
+        MyBitset* b = pop.hapEntries[l].hapbitset;
+        for (int h = 0; h < M; h++) if (rnd(0, 3) == 0 || h < 2) { b->set_bit(h); b->num_1s++; }
+        sites.push_back({l, 100 * l, l * 1e-4});
+    }
+    pbwt::AxisOptions a = axisOptions();
+    a.maxExtend = maxExtend;
+    const pbwt::SweepAxis down(sites, true, a), up(sites, false, a);
+    auto scan = [&](int threads) {
+        const pbwt::ScanOptions opt = {pbwt::Kind::Single, false, false, false, false, 0.05, threads};
+        return pbwt::scanBothDirections(pop, nullptr, down, up, vector<char>(L, 1), opt);
+    };
+    const auto one = scan(1);
+    int ok = 0;
+    for (int threads : {2, 3, 8, 24}) {
+        const auto many = scan(threads);
+        for (int d = 0; d < 2; d++) for (int l = 0; l < L; l++) {
+            const pbwt::CoreResult &x = one[d][l], &y = many[d][l];
+            CHECK(x.stop == y.stop && x.gapBp == y.gapBp && x.v[0] == y.v[0] && x.v[1] == y.v[1]);
+            ok += x.stop == pbwt::Stop::Ok;
+        }
+    }
+    CHECK(ok > L);
 }
 
 int main() {
@@ -277,6 +308,8 @@ int main() {
     testScanProgress(1, true);
     testScanProgress(4, true);
     testScanProgress(1, false);
+    testScanThreads(100000);
+    testScanThreads(2000000000);      // no limit: every block starts at the first site
     std::cout.rdbuf(out);
     testAxisValues();
     for (int r = 0; r < 2000; r++) testIntegrate();

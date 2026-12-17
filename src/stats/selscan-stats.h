@@ -218,10 +218,9 @@ class SelscanStats {
             ProgressBar bar(2 * int(sites.size()));
             const pbwt::ScanOptions opt = {kind, siteCount, p.ALT, p.WAGH, p.TRUNC, p.EHH_CUTOFF, numThreads, &bar.count};
             const HapData* pop2 = kind == pbwt::Kind::Cross ? hm->hapData2.get() : nullptr;
-            PbwtScan r;
-            r.down = pbwt::scanDirection(*hm->hapData, pop2, pbwt::SweepAxis(sites, true, axis), isCore, opt);
-            r.up = pbwt::scanDirection(*hm->hapData, pop2, pbwt::SweepAxis(sites, false, axis), isCore, opt);
-            return r;
+            auto r = pbwt::scanBothDirections(*hm->hapData, pop2, pbwt::SweepAxis(sites, true, axis),
+                                              pbwt::SweepAxis(sites, false, axis), isCore, opt);
+            return {std::move(r[0]), std::move(r[1])};
         }
 
         static bool scored(const pbwt::CoreResult &r){

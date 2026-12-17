@@ -38,7 +38,7 @@ namespace pbwt {
 namespace {
 
 const int PROGRESS_STEP = 256;     // sites between updates of the progress count
-const int MIN_CHUNK = 2000;        // sites; a chunk also repeats the sites its first core reaches
+const int MIN_BLOCK = 2000;        // sites; a block also repeats the sites its first core reaches
 
 // Homozygosity term of m haplotypes with P matching pairs, and its value when
 // all of them match. Same definitions as twice_num_pair_or_square().
@@ -307,22 +307,27 @@ private:
 
 }
 
-std::vector<CoreResult> scanDirection(const HapData& pop1, const HapData* pop2,
-    const SweepAxis& axis, const std::vector<char>& isCore, const ScanOptions& opt) {
-    std::vector<CoreResult> result(isCore.size());
-    const int n = axis.size();
-    const int chunks = std::max(1, std::min(opt.threads, n / MIN_CHUNK));
-    auto work = [&](int c) {
-        Worker(pop1, pop2, axis, isCore, opt, result).run(int(int64_t(n) * c / chunks), int(int64_t(n) * (c + 1) / chunks));
-    };
-    if (chunks == 1) {
-        work(0);
+std::array<std::vector<CoreResult>, 2> scanBothDirections(const HapData& pop1, const HapData* pop2,
+    const SweepAxis& down, const SweepAxis& up, const std::vector<char>& isCore, const ScanOptions& opt) {
+    std::array<std::vector<CoreResult>, 2> result;
+    const SweepAxis* axis[2] = {&down, &up};
+    for (auto& r : result) r.resize(isCore.size());
+    auto work = [&](int d, int lo, int hi) { Worker(pop1, pop2, *axis[d], isCore, opt, result[d]).run(lo, hi); };
+    if (opt.threads <= 1) {
+        for (int d = 0; d < 2; d++) work(d, 0, axis[d]->size());
         return result;
     }
+    // Both directions share the threads, so one that is done early takes a block
+    // of the other direction. Smaller blocks were not faster.
     std::vector<std::future<void>> done;
-    ThreadPool pool(chunks);
-    for (int c = 0; c < chunks; c++) done.push_back(pool.enqueue(work, c));
-    for (auto& d : done) d.get();
+    ThreadPool pool(opt.threads);
+    for (int d = 0; d < 2; d++) {
+        const int n = axis[d]->size();
+        const int blocks = std::max(1, std::min(opt.threads, n / MIN_BLOCK));
+        for (int b = 0; b < blocks; b++)
+            done.push_back(pool.enqueue(work, d, int(int64_t(n) * b / blocks), int(int64_t(n) * (b + 1) / blocks)));
+    }
+    for (auto& f : done) f.get();
     return result;
 }
 
