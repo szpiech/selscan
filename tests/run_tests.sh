@@ -167,7 +167,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12 few-individuals"
+algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12 few-individuals citations"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -1339,6 +1339,25 @@ if selected few-individuals; then
             if [ "$RC" -eq 0 ]; then pass "few-individuals:$((n/2)):${t#--}"; else fail "few-individuals:$((n/2)):${t#--}" "exit $RC"; fi
         done
     done
+fi
+
+if selected citations; then
+    # The authors of the PBWT method are cited wherever a user may look. A run
+    # with the classic algorithm does not use it, and does not cite it.
+    DOI="10.64898/2026.12.15.774234"
+    cites() { if grep -q "$DOI" "$2" 2>/dev/null; then pass "citations:$1"; else fail "citations:$1" "no $DOI"; fi; }
+    "$BIN" --help > ch.txt 2>&1; cites help ch.txt
+    "$BIN" norm --help > cn.txt 2>&1; cites norm-help cn.txt
+    awk '/^## .*Citations/ {f=1; next} /^## / {f=0} f' "$ROOT_DIR/README.md" > cr.txt; cites readme-list cr.txt
+    awk '/^## .*Change Log/ {f=1; next} /^## / {f=0} f' "$ROOT_DIR/README.md" > cc.txt; cites readme-changelog cc.txt
+    miss=; for f in "$ROOT_DIR"/src/pbwt/*.h "$ROOT_DIR"/src/pbwt/*.cpp; do
+        { grep -q "$DOI" "$f" && grep -q "10.1093/bioinformatics/btu014" "$f"; } || miss="$miss ${f##*/}"
+    done
+    if [ -z "$miss" ]; then pass "citations:sources"; else fail "citations:sources" "missing in$miss"; fi
+    for alg in classic pbwt; do run c.log --ihs --vcf p1.vcf.gz --pmap --algorithm $alg --out ci_$alg; done
+    cites pbwt-log ci_pbwt.ihs.log
+    if [ -s ci_classic.ihs.log ] && ! grep -q "$DOI" ci_classic.ihs.log; then pass "citations:classic-log"
+    else fail "citations:classic-log" "no log, or it cites the PBWT papers"; fi
 fi
 
 # ---------------------------------------------------------------- summary

@@ -29,6 +29,12 @@ ZA Szpiech (2024) selscan 2.0: scanning for sweeps in unphased data. Bioinformat
 ZA Szpiech and RD Hernandez (2014) selscan: an efficient multi-threaded program 
 	to calculate EHH-based scans for positive selection. Molecular Biology and Evolution 
 	31: 2824-2827.
+J-X Han and A Manica (2026) tidygensel and gensel: exact EHH-based selection
+	scans with the positional Burrows-Wheeler transform. bioRxiv
+	2026.12.15.774234. doi: https://doi.org/10.64898/2026.12.15.774234
+R Durbin (2014) Efficient haplotype matching and storage using the
+	positional Burrows-Wheeler transform (PBWT). Bioinformatics 30: 1266-1272.
+	doi: https://doi.org/10.1093/bioinformatics/btu014
 ZA Szpiech et al. (2021) Application of a novel haplotype-based scan for local adaptation 
 	to study high-altitude adaptation in rhesus macaques. Evolution Letters 
 	doi: https://doi.org/10.1002/evl3.232
@@ -83,6 +89,8 @@ selscan: ZA Szpiech and RD Hernandez (2014) MBE 31: 2824-2827.
          ZA Szpiech (2024) Bioinformatics 40: btae006.
          A Rahman, TQ Smith, and ZA Szpiech (2025). MBE, 42(11), msaf275.
          A Rahman, TQ Smith, and ZA Szpiech (2026). HPGG, 6(2), 0005. https://doi.org/10.47248/hpgg2606020005
+PBWT algorithm (--algorithm pbwt): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234
+                                   R Durbin (2014) Bioinformatics 30: 1266-1272.
 iHH12: R Torres et al. (2018) PLoS Genetics 15: e1007898.
        N Garud et al. (2015) PLoS Genetics 11: 1–32.
 nSL: A Ferrer-Admetlla et al. (2014) MBE 31: 1275-1291.
@@ -291,6 +299,8 @@ in the construction of your haplotypes please use the --keep-low-freq flag.
             ZA Szpiech (2024) Bioinformatics 40: btae006.
             A Rahman, TQ Smith, and ZA Szpiech (2025). MBE, 42(11), msaf275.
             A Rahman, TQ Smith, and ZA Szpiech (2026). HPGG, 6(2), 0005. https://doi.org/10.47248/hpgg2606020005.
+    PBWT algorithm (--algorithm pbwt): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234
+                                       R Durbin (2014) Bioinformatics 30: 1266-1272.
     iHH12: R Torres et al. (2018) PLoS Genetics 15: e1007898.
         N Garud et al. (2015) PLoS Genetics 11: 1–32.
     nSL: A Ferrer-Admetlla et al. (2014) MBE 31: 1275-1291.
@@ -412,6 +422,11 @@ in the construction of your haplotypes please use the --keep-low-freq flag.
 
 ## 📝 Change Log
 ```
+Unreleased
+    - NEW: --algorithm pbwt computes iHS, nSL, XP-EHH, XP-nSL and iHH12 with the positional Burrows-Wheeler transform (Han and Manica 2026, https://doi.org/10.64898/2026.12.15.774234). Scores are the same as with the default, --algorithm classic. On 2,000 haplotypes x 20,000 loci, whole runs were 7-12 times faster with one thread and 2-4 times faster with eight.
+    - Fixed: iHH12 at monomorphic loci, which only --maf 0 keeps, counted one haplotype group too many. Scores there were wrong, and small samples could crash.
+    - Fixed: --unphased with one or two individuals wrote past the end of an array.
+
 12NOV2026 - selscan v3.1.0: Bug fixes, corrected definitions, and faster loading and scans.
     - WARNING: nSL, iHH12, XP-nSL, and --alt values differ from v3.0.x because they now follow their definitions (see Changed).
     - Changed: nSL has no EHH cutoff and is limited only by --max-extend-nsl.
