@@ -45,11 +45,34 @@ const int MIN_CHUNK = 2000;        // sites; a chunk also repeats the sites its 
 double homozygosity(int64_t P, int m, bool alt) { return alt ? double(m) + 2.0 * double(P) : 2.0 * double(P); }
 double normalizer(int m, bool alt) { return alt ? double(m) * m : (m < 2 ? 0 : double(m) * (m - 1)); }
 
+// EHH of m haplotypes with the same allele at the core. A class with no pairs
+// to compare (normalizer 0) has EHH 1 at the core and 0 beyond it.
 void toEhh(const StepCurve& c, int m, bool alt, ValueCurve& out) {
     const double norm = normalizer(m, alt);
+    if (norm == 0) {
+        out.offset = {0, 1};
+        out.value = {1, 0};
+        return;
+    }
     out.offset = c.offset;
     out.value.resize(c.pairs.size());
     for (size_t i = 0; i < c.pairs.size(); i++) out.value[i] = homozygosity(c.pairs[i], m, alt) / norm;
+}
+
+// EHH of m individuals that carry two different genotypes at the core: 1 at
+// the core by definition, and the homozygosity of the whole set beyond it.
+void toComplementEhh(const StepCurve& c, int m, bool alt, ValueCurve& out) {
+    const double norm = normalizer(m, alt);
+    out.offset = {0, 1};
+    out.value = {1, 0};
+    for (size_t i = 0; i < c.pairs.size(); i++) {
+        const double v = norm == 0 ? 0 : homozygosity(c.pairs[i], m, alt) / norm;
+        if (c.offset[i] <= 1) out.value[1] = v;
+        else {
+            out.offset.push_back(c.offset[i]);
+            out.value.push_back(v);
+        }
+    }
 }
 
 int firstAtOrBelow(const ValueCurve& v, double cutoff) {
@@ -80,14 +103,15 @@ public:
             int lastCore = -1, lastT = 0;
             for (int q = start; q < hi; q++) {
                 loadSymbols(axis.locus(q));
-                pbwt.advance(sym.data(), 2, q);
+                pbwt.advance(sym.data(), opt.kind == Kind::SingleUnphased ? 3 : 2, q);
                 if (q < q0 || !isCore[axis.locus(q)]) continue;
                 // Offsets beyond the limit are never needed; the cap guesses
                 // from the last core how many of them are.
                 const int limit = std::min(axis.maxOffset(q), q);
                 int cap = limit;
                 if (lastCore >= 0 && !opt.nsl) cap = std::min(limit, lastT + lastT / 4 + 8);
-                result[axis.locus(q)] = single(pbwt, q, cap, limit, lastT);
+                result[axis.locus(q)] = opt.kind == Kind::SingleUnphased ? singleUnphased(pbwt, q, cap, limit, lastT)
+                                                                         : single(pbwt, q, cap, limit, lastT);
                 lastCore = q;
             }
         }
@@ -98,14 +122,31 @@ private:
     void loadSymbols(int locus) {
         const uint64_t* bits = pop1.hapEntries[locus].hapbitset->bits;
         for (int h = 0; h < M; h++) sym[h] = (bits[h >> 6] >> (h & 63)) & 1;
+        if (opt.kind == Kind::SingleUnphased) {      // genotypes: xorbitset marks the 2s
+            const uint64_t* twos = pop1.hapEntries[locus].xorbitset->bits;
+            for (int h = 0; h < M; h++) sym[h] |= ((twos[h >> 6] >> (h & 63)) & 1) << 1;
+        }
+    }
+
+    // The offset at which the extension from step q stops. stopBy(cap) builds
+    // the curves up to the cap and returns the offset at which they meet a
+    // stopping rule, or NO_STOP; it is called again with a larger cap until
+    // one is met or the curves reach the limit.
+    template <class StopBy>
+    int findStop(int q, int cap, int limit, int& lastT, StopBy stopBy) {
+        int T;
+        while ((T = stopBy(cap)) == NO_STOP && cap < limit) cap = std::min(limit, 4 * cap + 64);
+        T = std::min(T, axis.maxOffset(q));
+        lastT = std::min(T, q);
+        return T;
     }
 
     CoreResult single(const Pbwt& pbwt, int q, int cap, int limit, int& lastT) {
         const int n1 = pop1.hapEntries[axis.locus(q)].hapbitset->num_1s, n0 = M - n1;
-        int T, cut1 = NO_STOP, cut0 = NO_STOP;
-        while (true) {
-            builder.block(pbwt.div(), 0, n0, q, cap, pairs0);
-            builder.block(pbwt.div(), n0, M, q, cap, pairs1);
+        int cut1 = NO_STOP, cut0 = NO_STOP;
+        const int T = findStop(q, cap, limit, lastT, [&](int c) {
+            builder.block(pbwt.div(), 0, n0, q, c, pairs0);
+            builder.block(pbwt.div(), n0, M, q, c, pairs1);
             toEhh(pairs1, n1, opt.alt, ehh1);
             toEhh(pairs0, n0, opt.alt, ehh0);
             if (!opt.nsl) {
@@ -113,12 +154,8 @@ private:
                 cut0 = firstAtOrBelow(ehh0, opt.cutoff);
             }
             const int unique = std::max(1, std::max(firstUnique(pairs1), firstUnique(pairs0)));
-            T = std::min(std::max(cut1, cut0), unique);
-            if (T != NO_STOP || cap >= limit) break;
-            cap = std::min(limit, 4 * cap + 64);
-        }
-        T = std::min(T, axis.maxOffset(q));
-        lastT = std::min(T, q);
+            return std::min(std::max(cut1, cut0), unique);
+        });
 
         CoreResult r;
         const Extent e = axis.resolve(q, T, opt.trunc);
@@ -131,6 +168,42 @@ private:
         return r;
     }
 
+    // Genotypes: the order holds the classes 0, 1 (heterozygotes) and 2 in turn.
+    CoreResult singleUnphased(const Pbwt& pbwt, int q, int cap, int limit, int& lastT) {
+        const HapEntry& core = pop1.hapEntries[axis.locus(q)];
+        const int n1 = core.hapbitset->num_1s, n2 = core.xorbitset->num_1s, n0 = M - n1 - n2;
+        int cut2 = NO_STOP, cut0 = NO_STOP;
+        const int T = findStop(q, cap, limit, lastT, [&](int c) {
+            builder.block(pbwt.div(), 0, n0, q, c, pairs0);
+            builder.block(pbwt.div(), n0, n0 + n1, q, c, pairs1);
+            builder.block(pbwt.div(), n0 + n1, M, q, c, pairs2);
+            toEhh(pairs2, n2, opt.alt, ehh2);
+            toEhh(pairs0, n0, opt.alt, ehh0);
+            if (!opt.nsl) {
+                cut2 = firstAtOrBelow(ehh2, opt.cutoff);
+                cut0 = firstAtOrBelow(ehh0, opt.cutoff);
+            }
+            const int unique = std::max({1, firstUnique(pairs0), firstUnique(pairs1), firstUnique(pairs2)});
+            return std::min(std::max(cut2, cut0), unique);
+        });
+
+        CoreResult r;
+        const Extent e = axis.resolve(q, T, opt.trunc);
+        r.stop = e.stop;
+        r.gapBp = e.gapBp;
+        if (e.stop == Stop::Ok || e.stop == Stop::EdgeTruncated) {
+            r.v[0] = axis.integrate(ehh2, q, std::min(e.T, cut2));
+            r.v[1] = axis.integrate(ehh0, q, std::min(e.T, cut0));
+            addCurves(pairs0, pairs1, pairs01);
+            addCurves(pairs1, pairs2, pairs12);
+            toComplementEhh(pairs01, n0 + n1, opt.alt, complement);
+            r.v[2] = axis.integrate(complement, q, e.T);
+            toComplementEhh(pairs12, n1 + n2, opt.alt, complement);
+            r.v[3] = axis.integrate(complement, q, e.T);
+        }
+        return r;
+    }
+
     const HapData& pop1;
     const SweepAxis& axis;
     const std::vector<char>& isCore;
@@ -139,15 +212,15 @@ private:
     const int M;
     std::vector<uint8_t> sym;
     CurveBuilder builder;
-    StepCurve pairs0, pairs1;
-    ValueCurve ehh0, ehh1;
+    StepCurve pairs0, pairs1, pairs2, pairs01, pairs12;
+    ValueCurve ehh0, ehh1, ehh2, complement;
 };
 
 }
 
 std::vector<CoreResult> scanDirection(const HapData& pop1, const HapData*,
     const SweepAxis& axis, const std::vector<char>& isCore, const ScanOptions& opt) {
-    if (opt.kind != Kind::Single) throw std::logic_error("PBWT scan: statistic not implemented");
+    if (opt.kind != Kind::Single && opt.kind != Kind::SingleUnphased) throw std::logic_error("PBWT scan: statistic not implemented");
 
     std::vector<CoreResult> result(isCore.size());
     const int n = axis.size();

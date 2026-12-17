@@ -205,7 +205,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm pbwt-ihs"
+algorithm pbwt-ihs pbwt-unphased"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -280,7 +280,8 @@ golden() {
     local ATOL=1e-9
     compare_table "pbwt:$name" "b_$name.$out" "$name" "$nohdr"
 }
-PBWT_CASES="ihs ihs-detail ihs-alt ihs-keep nsl ihs-hap nsl-thap ihs-tped ihs-gap nsl-gap ihs-gap100 nsl-gap100"
+PBWT_CASES="ihs ihs-detail ihs-alt ihs-keep nsl ihs-hap nsl-thap ihs-tped ihs-gap nsl-gap ihs-gap100 nsl-gap100
+ihs-unphased ihs-unphased-keep nsl-unphased"
 
 golden ihs            ihs.out          -- --ihs --vcf p1.vcf.gz --pmap
 golden ihs-detail     ihs.out          -- --ihs --ihs-detail --vcf p1.vcf.gz --pmap
@@ -1178,6 +1179,59 @@ if selected pbwt-ihs; then
     same_scores "pbwt-ihs:multiparam-maf" bj.pconfig3.ihs.out bj.pconfig2.ihs.out
     if grep -qx "Algorithm: pbwt" bj.pconfig1.ihs.log 2>/dev/null || grep -rqx "Algorithm: pbwt" bj*.log; then pass "pbwt-ihs:multiparam-used"
     else fail "pbwt-ihs:multiparam-used" "no log names pbwt"; fi
+fi
+
+if selected pbwt-unphased; then
+    EX="--hap example.hap --map example.map"
+    # het.vcf: p1 with sites where everyone is heterozygous, and sites where
+    # all but one of the 10 are (more than 1 - MAF with --maf 0.2)
+    gzip -dc p1.vcf.gz | awk 'BEGIN{OFS="\t"} /^#/ {print; next}
+        { r++; if (r % 400 == 200 || r % 400 == 300) for (i=10;i<=NF;i++) $i = (r % 400 == 300 && i == 10) ? "0|0" : "0|1"; print }' > het.vcf
+    for st in ihs nsl; do
+        S="--$st --unphased"
+        both "pbwt-unphased:plain:$st" $st.out $S $EX
+        both "pbwt-unphased:alt-trunc:$st" $st.alt.out $S --alt --trunc-ok $EX
+        both "pbwt-unphased:maf0.2:$st" $st.out $S --maf 0.2 $EX
+        both "pbwt-unphased:maf0:$st" $st.out $S --maf 0 --keep-low-freq --trunc-ok $EX
+        both "pbwt-unphased:cutoff0.5:$st" $st.out $S --cutoff 0.5 $EX
+        both "pbwt-unphased:short-limit:$st" $st.out $S --max-extend 20000 --max-extend-nsl 5 --threads 4 $EX
+        both "pbwt-unphased:no-limit-trunc:$st" $st.out $S --trunc-ok --max-extend 0 --max-extend-nsl 0 --threads 4 $EX
+        for n in 2 4 6; do
+            head -n $n example.hap > rows$n.hap
+            MAY_BE_EMPTY=1 both "pbwt-unphased:$n-haplotypes:$st" $st.out $S --hap rows$n.hap --map example.map
+            MAY_BE_EMPTY=1 both "pbwt-unphased:$n-haplotypes-trunc:$st" $st.out $S --trunc-ok --hap rows$n.hap --map example.map
+        done
+        # few individuals become unique before any other stop rule applies
+        head -n 24 example.hap > rows24.hap
+        both "pbwt-unphased:all-unique:$st" $st.out $S --max-extend 0 --max-extend-nsl 0 --hap rows24.hap --map example.map
+        both "pbwt-unphased:all-unique-alt:$st" $st.alt.out $S --alt --max-extend 0 --max-extend-nsl 0 --hap rows24.hap --map example.map
+        for n in 1 2 3; do
+            first_loci $n
+            MAY_BE_EMPTY=1 both "pbwt-unphased:$n-loci:$st" $st.out $S --trunc-ok --hap few$n.hap --map few$n.map
+        done
+        run x1.log $S --algorithm pbwt --threads 1 $EX --out x1
+        run x4.log $S --algorithm pbwt --threads 4 $EX --out x4
+        identical "pbwt-unphased:threads:$st" x1.$st.out x4.$st.out
+        # 9 hets of 10 is exactly 1 - MAF, which is not too many
+        both "pbwt-unphased:het-boundary:$st" $st.out $S --trunc-ok --maf 0.1 --vcf het.vcf $([ $st = ihs ] && echo --pmap)
+        # same reasons for every skipped locus; the fixtures must raise them
+        pm=; [ $st = ihs ] && pm=--pmap
+        for d in gap het; do
+            if [ $d = gap ]; then a="--hap example.hap --map gap.map"; else a="--maf 0.2 --vcf het.vcf $pm"; fi
+            both "pbwt-unphased:$d:$st" $st.out $S $a
+            grep ^WARNING bc.$st.log | sort > w1.txt; grep ^WARNING bp.$st.log | sort > w2.txt
+            identical "pbwt-unphased:warnings-$d:$st" w1.txt w2.txt
+        done
+        if grep -q "is monomorphic.*het:" w1.txt && grep -q "has too many hets" w1.txt; then pass "pbwt-unphased:warnings-raised:$st"
+        else fail "pbwt-unphased:warnings-raised:$st" "het.vcf did not raise both het warnings"; fi
+    done
+    for keep in "" "--keep-low-freq"; do
+        run m.log --ihs --nsl --unphased --algorithm pbwt --vcf p1.vcf.gz --pmap $keep --out bm
+        for st in ihs nsl; do
+            run s.log --$st --unphased --algorithm pbwt --vcf p1.vcf.gz --pmap $keep --out bs
+            identical "pbwt-unphased:multistat:$st$keep" bm.$st.out bs.$st.out
+        done
+    done
 fi
 
 # ---------------------------------------------------------------- summary

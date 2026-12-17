@@ -845,17 +845,26 @@ void IHS::logLocus(int locus, const string &reason) {
 /// @brief --algorithm pbwt: same loci and scores as calc_ihh1() and
 /// calc_ihh1_details(), from one PBWT sweep in each direction.
 void IHS::main_pbwt() {
-    const int nloci = hm->mapData->nloci;
+    const int nloci = hm->mapData->nloci, nhaps = hm->hapData->nhaps;
+    const bool unphased = hm->hapData->unphased;
     std::vector<string> reason(nloci);       // why a locus is not a core
     std::vector<char> isCore(nloci, 0);
     for (int i = 0; i < nloci; i++) {
         if (hm->hapData->get_maf(i) == 0) reason[i] = "is monomorphic. Skipping this locus.";
         else if (hm->hapData->below_maf(i, p.MAF)) reason[i] = "has MAF < " + std::to_string(p.MAF) + ". Skipping this locus.";
+        else if (unphased) {
+            const int hom0 = hm->hapData->get_n_c0(i), het = hm->hapData->get_n_c1(i), hom1 = hm->hapData->get_n_c2(i);
+            const string counts = "Skipping calculation at this locus. het: " + std::to_string(het)
+                + " hom0: " + std::to_string(hom0) + " hom1: " + std::to_string(hom1) + ".";
+            if (het == nhaps) reason[i] = "is monomorphic. " + counts;
+            else if (het * 1.0 / nhaps > 1 - p.MAF) reason[i] = "has too many hets. " + counts;
+            else isCore[i] = 1;
+        }
         else if (hm->hapData->get_n_c0(i) == 1 || hm->hapData->get_n_c1(i) == 1) reason[i] = "has minor allele count = 1. Skipping calculation at this locus.";
         else isCore[i] = 1;
     }
 
-    const PbwtScan scan = pbwtScan(pbwt::Kind::Single, p.CALC_NSL, max_extend, true, isCore);
+    const PbwtScan scan = pbwtScan(unphased ? pbwt::Kind::SingleUnphased : pbwt::Kind::Single, p.CALC_NSL, max_extend, true, isCore);
 
     for (int i = 0; i < nloci; i++) {
         if (!isCore[i]) {
@@ -868,6 +877,14 @@ void IHS::main_pbwt() {
         logStop(i, up);
         if (!scored(up)) continue;
 
+        if (unphased) {        // --ihs-detail is refused by writeHeader()
+            const double iHH2 = up.v[0] + down.v[0], iHH0 = up.v[1] + down.v[1];
+            const double ciHH2 = up.v[2] + down.v[2], ciHH0 = up.v[3] + down.v[3];
+            const char* zero = iHH2 == 0 ? "iHH2" : ciHH2 == 0 ? "ciHH2" : iHH0 == 0 ? "iHH0" : ciHH0 == 0 ? "ciHH0" : nullptr;
+            if (zero) logLocus(i, string("has ") + zero + " = 0. Skipping this locus.");
+            else writeRow(i, {log10(iHH2 / ciHH2), log10(iHH0 / ciHH0)});
+            continue;
+        }
         if (p.WRITE_DETAILED_IHS) {
             writeDetailRow(i, {up.v[0], down.v[0], up.v[1], down.v[1]});
             continue;
