@@ -56,10 +56,13 @@ using namespace std;
 // records go to HapData without a second read of the file. Kept loci are
 // held as parallel vectors (8-24 bytes each) to keep the extra memory
 // during loading small.
+struct ParsedChunk;        // a piece of a VCF file (selscan-data.cpp)
 struct VCFRecords {
     int current_ngts = -1;
     size_t nloci_before_filtering = 0;
     size_t n_nonsnp = 0;                     // removed by --filter-vcf
+    int lastPos = -1;                        // of the last record, and why it was removed:
+    char lastSkip = 0;                       // 'd' duplicate, 'f' filter, 'm' MAF, 0 kept
     size_t nSkipDup = 0, nSkipFilter = 0, nSkipMaf = 0;
     // kept loci, in file order
     vector<MyBitset*> hap;                   // 1s (phased) or heterozygotes (unphased)
@@ -103,6 +106,8 @@ public:
     // P1: map entries of kept query-VCF loci, recorded during the haplotype pass
     deque<MapEntry> vcfMap;   // M9: deque, so growing it never copies and setFromEntries frees it as it goes
     VCFRecords readVCFRecords(const string &filename, bool xp, bool captureMap);
+    void parseVCFChunk(ParsedChunk &chunk, const string &filename, int ngts, bool xp);
+    string mergeVCFChunk(ParsedChunk &chunk, const string &filename, bool xp, bool captureMap, VCFRecords &rs);
     void installVCFRecords(VCFRecords &rs, HapData &hapData, bool captureMap);
     void readHapDataVCFXP(string filename, string filename2, HapData& hapData, HapData& hapData2);
 

@@ -1,4 +1,4 @@
-// Brute-force checks of src/pbwt/. Built and run by `make unit` (and `make
+// Brute-force checks of src/pbwt/ and of the chunk reader. Built and run by `make unit` (and `make
 // check`) in src/. Exits 1 at the first failed check.
 
 #include <atomic>
@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/gzchunkreader.h"
 #include "../src/pbwt/ehh_curve.h"
 #include "../src/pbwt/pbwt.h"
 #include "../src/pbwt/pbwt_scan.h"
@@ -302,6 +303,45 @@ static void testScanThreads(int maxExtend) {
     CHECK(ok > L);
 }
 
+// Chunks hold whole lines, in order, and together are the file.
+static void testChunks(const std::string &text, size_t chunk, bool gz) {
+    const char* name = "chunk_unit.tmp";
+    gzFile f = gzopen(name, gz ? "wb" : "wbT");
+    CHECK(f);
+    if (!text.empty()) CHECK(gzwrite(f, text.data(), unsigned(text.size())) == int(text.size()));
+    gzclose(f);
+    std::string got;
+    {
+        GzChunkReader r(name, chunk);
+        CHECK(!r.fail());
+        TextChunk c;
+        bool last = false;
+        while (r.next(c)) {
+            CHECK(!last && c.size > 0);
+            last = c.data()[c.size - 1] != '\n';     // only the last chunk may lack it
+            got.append(c.data(), c.size);
+        }
+        CHECK(!r.next(c));
+    }
+    std::remove(name);
+    CHECK(got == text);
+}
+
+static void testChunkReader() {
+    CHECK(GzChunkReader("no/such/file", 10).fail());
+    for (bool gz : {false, true}) {
+        testChunks("", 16, gz);
+        testChunks("\n", 16, gz);
+        testChunks("no newline", 4, gz);
+        testChunks("\n\nab\r\n" + std::string(1000, 'x') + "\nlast", 8, gz);
+        for (int r = 0; r < 200; r++) {
+            std::string t;
+            for (int n = rnd(0, 30); n > 0; n--) t += std::string(rnd(0, 40), char('a' + n % 26)) + (n == 1 && r % 2 ? "" : "\n");
+            testChunks(t, rnd(1, 60), gz);
+        }
+    }
+}
+
 int main() {
     std::streambuf* out = std::cout.rdbuf(nullptr);     // the loader and the bar print here
     testProgressBarError();
@@ -311,6 +351,7 @@ int main() {
     testScanThreads(100000);
     testScanThreads(2000000000);      // no limit: every block starts at the first site
     std::cout.rdbuf(out);
+    testChunkReader();
     testAxisValues();
     for (int r = 0; r < 2000; r++) testIntegrate();
     for (int r = 0; r < 300; r++) testMatrix(rnd(1, 70), rnd(1, 60), 2 + r % 2);

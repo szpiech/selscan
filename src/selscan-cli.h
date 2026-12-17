@@ -131,7 +131,7 @@ const string HELP_ALGORITHM = "Algorithm for iHS, nSL, XP-EHH, XP-nSL and iHH12:
 const string ARG_THREAD = "--threads";
 const int DEFAULT_THREAD = 1;   // PI decision (3.1.0); 3.0.1 used the hardware thread count
 const string HELP_THREAD = "The number of threads to spawn during the calculation.\n\
-\tPartitions loci across threads.";
+\tPartitions loci across threads. VCF files are also parsed in parallel.";
 
 const string ARG_FILENAME_POP1_TPED = "--tped";
 const string DEFAULT_FILENAME_POP1_TPED = "__hapfile1";

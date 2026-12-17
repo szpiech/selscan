@@ -1,6 +1,8 @@
 
 #include "selscan-data.h"
+#include "gzchunkreader.h"
 #include "gzlinereader.h"
+#include "thread_pool.h"
 #include <set>
 
 void HapMap::initParamsInHap(HapData &hapData){
@@ -522,131 +524,143 @@ void HapMap::markDuplicatePositions(const vector<long>& positions, const string&
 // M9: one reader for every VCF input. 3.1.0 had a single-population reader
 // and a separate first/second pass for XP, each reading the file twice:
 // once to check records and decide which to skip, once to load the alleles.
-// readVCFRecords() reads the file once. Each record is checked, the
-// per-file filters are applied (duplicated position, --filter-vcf, and MAF
-// for single-population runs), and the alleles go into a scratch bitset
-// that is kept only if the record is.
-VCFRecords HapMap::readVCFRecords(const string &filename, bool xp, bool captureMap)
+// readVCFRecords() reads the file once. One thread reads chunks of whole
+// lines, the --threads workers parse them (parseVCFChunk), and the calling
+// thread takes the parsed records in file order: it applies what depends on
+// earlier records (duplicated positions, sort order) and reports the first
+// error of the file, so nothing depends on the number of threads.
+
+namespace {
+
+constexpr int VCF_MAP_COLS = 9;                 // fixed VCF columns before the genotype fields
+#ifndef VCF_CHUNK_BYTES
+#define VCF_CHUNK_BYTES (1 << 19)               // a small value tests records split over chunks
+#endif
+
+}
+
+struct ParsedRecord {
+    enum class Error { None, Header, Position, Genotype, FieldCount };
+    Error error = Error::None;
+    string message;                             // Genotype
+    int seen_ngts = 0;                          // FieldCount, Header
+    int pos = 0;
+    char skip = 0;                              // 'f' (--filter-vcf), 'm' (MAF) or 0: removed by a filter
+    bool nonsnp = false;
+    uint64_t refalt_hash = 0;                   // XP only: FNV-1a of REF<TAB>ALT
+    int number_of_1s = 0, number_of_2s = 0;
+    std::unique_ptr<MyBitset> hap, xr;          // empty if removed by a filter
+    const char *chr[2], *posText[2], *id[2];    // begin and end, in the text of the chunk
+};
+
+struct ParsedChunk {
+    TextChunk text;
+    size_t begin = 0;                           // where the records start
+    vector<ParsedRecord> records;               // up to the first one with an error
+};
+
+namespace {
+
+int countVCFSamples(const char* line, const char* end) {
+    return int(std::count(line, end, '\t')) + 1 - VCF_MAP_COLS;
+}
+
+const char* lineEnd(const char* s, const char* end) {
+    const void* nl = std::memchr(s, '\n', end - s);
+    return nl ? static_cast<const char*>(nl) : end;
+}
+
+bool isHeaderLine(const char* s, const char* end) { return end - s >= 6 && std::memcmp(s, "#CHROM", 6) == 0; }
+
+}
+
+// Parses the records of a chunk and applies the filters that need nothing but
+// the record. Runs in several threads: it must not change the HapMap.
+void HapMap::parseVCFChunk(ParsedChunk &chunk, const string &filename, int ngts, bool xp)
 {
-    VCFRecords rs;
+    const int nhaps = p.UNPHASED ? ngts : ngts * 2;
+    std::unique_ptr<MyBitset> hap, xr;      // of the next record; reused until one is kept
 
-    GzLineReader fin;   // P1: buffered reader
-    fin.open(filename.c_str());
-    if (fin.fail()) {
-        HANDLE_ERROR("Failed to open " + filename + " for reading.");
-    }
-
-    constexpr int numMapCols = 9;   // fixed VCF columns before the genotype fields
-    string line;
-
-    int physpos = -1;
-    int skip_due_to_duplicate_pos = 0;
-    char lastSkipReason = 0;        // 'd', 'f' or 'm' for the last removed record
-    bool prevKept = false;          // was the previous record kept?
-    int nhaps = 0;
-    MyBitset* scratchHap = nullptr;
-    MyBitset* scratchXr = nullptr;
-
-    auto find_field_end = [](const char* q, const char* end) -> const char* {
-        while (q < end && *q != '\t') ++q;
-        return q;
-    };
     auto is_snp_base = [](const char* s, const char* e) -> bool {
         if (e - s != 1) return false;
         const char c = *s;
         return c == 'A' || c == 'C' || c == 'G' || c == 'T';
     };
-    auto clearScratch = [&]() {
-        std::memset(scratchHap->bits, 0, sizeof(uint64_t) * scratchHap->nwords);
-        scratchHap->num_1s = 0;
-        if (scratchXr) { std::memset(scratchXr->bits, 0, sizeof(uint64_t) * scratchXr->nwords); scratchXr->num_1s = 0; }
-    };
-    auto markSkipped = [&](size_t rec) { if (xp) rs.skipped[rec] = 1; rs.skipQueue.push(rec); };
 
-    while (getline(fin, line))
+    const char* const textEnd = chunk.text.data() + chunk.text.size;
+    for (const char *line = chunk.text.data() + chunk.begin, *end; line < textEnd; line = end + 1)
     {
-        if (line.empty()) continue;
-
-        if (line[0] == '#') {
-            if (line.rfind("#CHROM", 0) == 0) {
-                int tabs = 0;
-                for (char c : line) if (c == '\t') ++tabs;
-                rs.current_ngts = (tabs + 1) - numMapCols;
-                if (rs.current_ngts <= 0) {
-                    HANDLE_ERROR("Failed to determine number of samples from VCF header in " + filename);
-                }
-                nhaps = p.UNPHASED ? rs.current_ngts : rs.current_ngts * 2;
-                scratchHap = new MyBitset(nhaps);
-                scratchXr = p.UNPHASED ? new MyBitset(nhaps) : nullptr;
+        end = lineEnd(line, textEnd);
+        if (line == end) continue;
+        if (*line == '#') {
+            if (isHeaderLine(line, end) && countVCFSamples(line, end) != ngts) {
+                chunk.records.emplace_back();
+                chunk.records.back().error = ParsedRecord::Error::Header;
+                chunk.records.back().seen_ngts = countVCFSamples(line, end);
+                return;
             }
             continue;
         }
-        if (rs.current_ngts < 0) {
-            HANDLE_ERROR("VCF header (#CHROM line) not found before variant data in " + filename);
-        }
 
-        const size_t rec = rs.nloci_before_filtering++;
-        if (xp) rs.skipped.push_back(0);
+        chunk.records.emplace_back();
+        ParsedRecord &r = chunk.records.back();
 
-        const char* pcur = line.c_str();
-        const char* end  = pcur + line.size();
-
-        const char* field_starts[numMapCols];
-        const char* field_ends[numMapCols];
-        for (int col = 0; col < numMapCols; ++col) {
+        const char* pcur = line;
+        const char* field_starts[VCF_MAP_COLS];
+        const char* field_ends[VCF_MAP_COLS];
+        for (int col = 0; col < VCF_MAP_COLS; ++col) {
             field_starts[col] = pcur;
-            field_ends[col]   = find_field_end(pcur, end);
-            pcur = field_ends[col];
+            while (pcur < end && *pcur != '\t') ++pcur;
+            field_ends[col] = pcur;
             if (pcur < end) ++pcur;
         }
+        auto setField = [&](const char* (&f)[2], int col) { f[0] = field_starts[col]; f[1] = field_ends[col]; };
+        setField(r.chr, 0);
+        setField(r.posText, 1);
+        setField(r.id, 2);
 
-        int new_physpos = 0;
-        if (!parsePosition(field_starts[1], field_ends[1], new_physpos)) {   // B44
-            HANDLE_ERROR("POS '" + string(field_starts[1], field_ends[1]) + "' of record " + to_string(rec + 1) + " in " + filename + POS_LIMIT_MSG);
+        if (!parsePosition(field_starts[1], field_ends[1], r.pos)) {   // B44
+            r.error = ParsedRecord::Error::Position;
+            return;
         }
 
         if (xp) {
-            // The XP reader pairs the two files by position, which needs both
-            // sorted. Keep the position and a hash of REF<TAB>ALT per record.
-            if (physpos >= 0 && new_physpos < physpos) {
-                HANDLE_ERROR(filename + " is not sorted by position (" + to_string(new_physpos)
-                             + " follows " + to_string(physpos) + ").");
-            }
-            rs.physpos.push_back((size_t)new_physpos);
-            uint64_t h = 1469598103934665603ULL;            // FNV-1a 64
+            uint64_t h = 1469598103934665603ULL;
             for (const char* c = field_starts[3]; c < field_ends[4]; ++c) {
                 h ^= (unsigned char)*c;
                 h *= 1099511628211ULL;
             }
-            rs.refalt_hash.push_back(h);
+            r.refalt_hash = h;
         }
 
-        skip_due_to_duplicate_pos = (physpos == new_physpos) ? skip_due_to_duplicate_pos + 1 : 0;
-        physpos = new_physpos;
-
-        bool skip_due_to_missing = false;
-        bool skip_due_to_multiallelic = false;
-        if (p.MULTI_ALLELIC) {
-            if (!is_snp_base(field_starts[3], field_ends[3]) || !is_snp_base(field_starts[4], field_ends[4])) {
-                skip_due_to_multiallelic = true;
-                rs.n_nonsnp++;
-            }
+        if (p.MULTI_ALLELIC && (!is_snp_base(field_starts[3], field_ends[3]) || !is_snp_base(field_starts[4], field_ends[4]))) {
+            r.nonsnp = true;
+            r.skip = 'f';
         }
 
         // Genotypes (B16, B33): alleles other than 0/1 are an error (with
         // --filter-vcf the record is skipped instead), '/' is an error in
         // phased mode, each GT must be a diploid call, and the number of
         // genotype fields must match the #CHROM header.
-        auto bad_site = [&](const string& msg) {
-            if (!p.MULTI_ALLELIC) { HANDLE_ERROR(msg); }
-            skip_due_to_missing = true;
+        // bad_site() returns true if the record is an error.
+        auto bad_site = [&](auto message) {
+            r.skip = 'f';
+            if (p.MULTI_ALLELIC) return false;
+            r.error = ParsedRecord::Error::Genotype;
+            r.message = message();
+            return true;
         };
+        auto where = [&] { return " at pos " + to_string(r.pos) + " in " + filename; };
 
+        if (!hap) {
+            hap.reset(new MyBitset(nhaps));
+            if (p.UNPHASED) xr.reset(new MyBitset(nhaps));
+        }
         int number_of_1s = 0, number_of_2s = 0;
         int seen_ngts = 0;
-        uint64_t* const hapBits = scratchHap->bits;
-        uint64_t* const xrBits = scratchXr ? scratchXr->bits : nullptr;
-        while (pcur < end && seen_ngts < rs.current_ngts)
+        uint64_t* const hapBits = hap->bits;
+        uint64_t* const xrBits = xr ? xr->bits : nullptr;
+        while (pcur < end && seen_ngts < ngts)
         {
             const char* g = pcur;
             const int shape = gtShape(g, end);
@@ -655,18 +669,17 @@ VCFRecords HapMap::readVCFRecords(const string &filename, bool xp, bool captureM
                 const char sep = g[1];
                 const char a2 = g[2];
                 if ((a1 != '0' && a1 != '1') || (a2 != '0' && a2 != '1')) {
-                    bad_site("Alleles must be coded 0 or 1 only. Found alleles "
-                             + string(1, a1) + sep + a2 + " at pos " + to_string(new_physpos)
-                             + " in " + filename + ".");
+                    if (bad_site([&] { return string("Alleles must be coded 0 or 1 only. Found alleles ")
+                                              + a1 + sep + a2 + where() + "."; })) return;
                 }
                 if (!p.UNPHASED && sep != '|') {
-                    bad_site("Unphased entries detected (/ is used) at pos " + to_string(new_physpos)
-                             + " in " + filename + ". Make sure you run with --unphased flag for correct results.");
+                    if (bad_site([&] { return "Unphased entries detected (/ is used)" + where()
+                                              + ". Make sure you run with --unphased flag for correct results."; })) return;
                 }
                 const int v1 = (a1 == '1');
                 const int v2 = (a2 == '1');
                 // bit indices are below nhaps by construction (seen_ngts <
-                // current_ngts), so the bits are set without set_bit's check
+                // ngts), so the bits are set without set_bit's check
                 if (p.UNPHASED) {
                     const int sum = v1 + v2;
                     if (sum == 2) { number_of_2s++; xrBits[seen_ngts >> 6] |= 1ULL << (seen_ngts & 63); }
@@ -678,72 +691,181 @@ VCFRecords HapMap::readVCFRecords(const string &filename, bool xp, bool captureM
                 }
                 pcur = g + 3;   // the GT field is known up to here
             } else if (shape == 1) {
-                bad_site("Haploid genotype '" + gtText(g, end) + "' at pos " + to_string(new_physpos) + " in " + filename
-                         + ". selscan needs diploid genotypes (a|b, or a/b with " + ARG_UNPHASED + ").");
+                if (bad_site([&] { return "Haploid genotype '" + gtText(g, end) + "'" + where()
+                                          + ". selscan needs diploid genotypes (a|b, or a/b with " + ARG_UNPHASED + ")."; })) return;
             } else {
-                bad_site("Malformed genotype field '" + gtText(g, end) + "' at pos " + to_string(new_physpos) + " in " + filename + ".");
+                if (bad_site([&] { return "Malformed genotype field '" + gtText(g, end) + "'" + where() + "."; })) return;
             }
             while (pcur < end && *pcur != '\t') ++pcur;
             if (pcur < end) ++pcur;
             seen_ngts++;
         }
 
-        if (seen_ngts != rs.current_ngts) {
-            HANDLE_ERROR("line " + to_string(rec + 1) + " of " + filename + " has " + to_string(seen_ngts) +
-                         " genotype fields, but header indicates " + to_string(rs.current_ngts) + ".");
+        if (seen_ngts != ngts) {
+            r.error = ParsedRecord::Error::FieldCount;
+            r.seen_ngts = seen_ngts;
+            return;
         }
 
-        bool skip_due_to_maf = shouldSkipLocus(number_of_1s, number_of_2s, rs.current_ngts * 2);
-        if (xp) skip_due_to_maf = false;   // XP is never MAF-filtered (Q1)
+        // XP is never MAF-filtered (Q1)
+        if (!r.skip && !xp && shouldSkipLocus(number_of_1s, number_of_2s, ngts * 2)) r.skip = 'm';
+
+        if (r.skip) {        // clear the bitsets for the next record
+            for (MyBitset* b : {hap.get(), xr.get()}) if (b) std::memset(b->bits, 0, sizeof(uint64_t) * b->nwords);
+            continue;
+        }
+        r.number_of_1s = number_of_1s;
+        r.number_of_2s = number_of_2s;
+        hap->num_1s = number_of_1s;
+        if (xr) xr->num_1s = number_of_2s;
+        r.hap = std::move(hap);
+        r.xr = std::move(xr);
+    }
+}
+
+// Adds the records of a parsed chunk to rs. Returns the message of the first
+// error, or an empty string.
+string HapMap::mergeVCFChunk(ParsedChunk &chunk, const string &filename, bool xp, bool captureMap, VCFRecords &rs)
+{
+    auto markSkipped = [&](size_t rec) { if (xp) rs.skipped[rec] = 1; rs.skipQueue.push(rec); };
+    using Error = ParsedRecord::Error;
+
+    for (ParsedRecord &r : chunk.records)
+    {
+        if (r.error == Error::Header) {
+            return filename + " has a second #CHROM header with " + to_string(r.seen_ngts) + " samples, but the first one has "
+                   + to_string(rs.current_ngts) + ".";
+        }
+        const size_t rec = rs.nloci_before_filtering++;
+        if (r.error == Error::Position) {
+            return "POS '" + string(r.posText[0], r.posText[1]) + "' of record " + to_string(rec + 1) + " in " + filename + POS_LIMIT_MSG;
+        }
+        if (xp) {
+            // The XP reader pairs the two files by position, which needs both
+            // sorted. Keep the position and a hash of REF<TAB>ALT per record.
+            if (rs.lastPos >= 0 && r.pos < rs.lastPos) {
+                return filename + " is not sorted by position (" + to_string(r.pos) + " follows " + to_string(rs.lastPos) + ").";
+            }
+            rs.skipped.push_back(0);
+            rs.physpos.push_back((size_t)r.pos);
+            rs.refalt_hash.push_back(r.refalt_hash);
+        }
+        if (r.error == Error::Genotype) return r.message;
+        if (r.error == Error::FieldCount) {
+            return "line " + to_string(rec + 1) + " of " + filename + " has " + to_string(r.seen_ngts) +
+                   " genotype fields, but header indicates " + to_string(rs.current_ngts) + ".";
+        }
+        if (r.nonsnp) rs.n_nonsnp++;
 
         // Every record at a duplicated position is removed. The first one is
         // removed when the second is seen: if it was kept, drop it now; if a
         // filter removed it, count it with the duplicates.
-        if (skip_due_to_duplicate_pos == 1) {
-            if (prevKept) {   // the previous record (rec - 1) was kept
+        const bool duplicate = rs.lastPos == r.pos;
+        if (duplicate && rs.lastSkip != 'd') {
+            if (!rs.lastSkip) {   // the previous record (rec - 1) was kept
                 delete rs.hap.back(); rs.hap.pop_back();
                 if (!rs.xr.empty()) { delete rs.xr.back(); rs.xr.pop_back(); }
                 if (xp) rs.derived.pop_back();
                 if (captureMap) rs.map.pop_back();
                 markSkipped(rec - 1);
-                rs.nSkipDup++;
-            } else if (lastSkipReason == 'f' || lastSkipReason == 'm') {
-                (lastSkipReason == 'f' ? rs.nSkipFilter : rs.nSkipMaf)--;
-                rs.nSkipDup++;
+            } else {
+                (rs.lastSkip == 'f' ? rs.nSkipFilter : rs.nSkipMaf)--;
             }
+            rs.nSkipDup++;
         }
+        rs.lastPos = r.pos;
+        rs.lastSkip = duplicate ? 'd' : r.skip;
 
-        if (skip_due_to_maf || skip_due_to_multiallelic || skip_due_to_missing || skip_due_to_duplicate_pos) {
+        if (rs.lastSkip) {
             markSkipped(rec);
-            if (skip_due_to_duplicate_pos) { rs.nSkipDup++; lastSkipReason = 'd'; }
-            else if (skip_due_to_multiallelic || skip_due_to_missing) { rs.nSkipFilter++; lastSkipReason = 'f'; }
-            else { rs.nSkipMaf++; lastSkipReason = 'm'; }
-            clearScratch();
-            prevKept = false;
+            (rs.lastSkip == 'd' ? rs.nSkipDup : rs.lastSkip == 'f' ? rs.nSkipFilter : rs.nSkipMaf)++;
             continue;
         }
 
-        // keep: the scratch bitsets become this locus's, and new ones are made
-        scratchHap->num_1s = number_of_1s;
-        rs.hap.push_back(scratchHap);
-        if (scratchXr) { scratchXr->num_1s = number_of_2s; rs.xr.push_back(scratchXr); }
-        prevKept = true;
-        if (xp) rs.derived.push_back(number_of_1s + 2 * number_of_2s);   // unphased: hets + 2 * hom-derived
+        if (xp) rs.derived.push_back(r.number_of_1s + 2 * r.number_of_2s);   // unphased: hets + 2 * hom-derived
+        rs.hap.push_back(r.hap.release());
+        if (r.xr) rs.xr.push_back(r.xr.release());
         if (captureMap) {
             MapEntry me;
-            me.chr.assign(field_starts[0], field_ends[0]);
-            me.physicalPos = new_physpos;
-            me.locusName.assign(field_starts[2], field_ends[2]);
+            me.chr.assign(r.chr[0], r.chr[1]);
+            me.physicalPos = r.pos;
+            me.locusName.assign(r.id[0], r.id[1]);
             me.locId = (int)rec;
-            me.geneticPos = (long double)(new_physpos) / 1000000.0;
+            me.geneticPos = (long double)(r.pos) / 1000000.0;
             rs.map.push_back(std::move(me));
         }
-        scratchHap = new MyBitset(nhaps);
-        scratchXr = p.UNPHASED ? new MyBitset(nhaps) : nullptr;
     }
-    delete scratchHap;
-    delete scratchXr;
-    fin.close();
+    return "";
+}
+
+VCFRecords HapMap::readVCFRecords(const string &filename, bool xp, bool captureMap)
+{
+    VCFRecords rs;
+    GzChunkReader fin(filename.c_str(), VCF_CHUNK_BYTES);
+    if (fin.fail()) {
+        HANDLE_ERROR("Failed to open " + filename + " for reading.");
+    }
+
+    // The error is raised after the threads have ended.
+    string error;
+    {
+        using ChunkPtr = std::shared_ptr<ParsedChunk>;
+        const size_t READ_AHEAD = 2;
+        const size_t maxParsing = 2 * size_t(std::max(1, p.numThreads));
+        vector<ChunkPtr> unused;                        // their memory is used again
+        std::queue<std::future<ChunkPtr>> reading, parsing;
+        ThreadPool reader(1), parsers(std::max(1, p.numThreads));
+
+        auto readNext = [&] {
+            ChunkPtr c;
+            if (unused.empty()) c = std::make_shared<ParsedChunk>();
+            else { c = unused.back(); unused.pop_back(); }
+            reading.push(reader.enqueue([&fin, c] { return fin.next(c->text) ? c : nullptr; }));
+        };
+        auto mergeFirst = [&] {
+            ChunkPtr c = parsing.front().get();
+            parsing.pop();
+            error = mergeVCFChunk(*c, filename, xp, captureMap, rs);
+            c->records.clear();
+            c->begin = 0;
+            unused.push_back(c);
+        };
+
+        for (size_t i = 0; i < READ_AHEAD; i++) readNext();
+        while (error.empty()) {
+            ChunkPtr c = reading.front().get();
+            reading.pop();
+            if (!c) break;
+
+            // the lines up to the #CHROM header
+            const char* const text = c->text.data();
+            while (rs.current_ngts < 0 && c->begin < c->text.size) {
+                const char* line = text + c->begin;
+                const char* end = lineEnd(line, text + c->text.size);
+                if (line != end && *line != '#') {
+                    error = "VCF header (#CHROM line) not found before variant data in " + filename;
+                    break;
+                }
+                if (isHeaderLine(line, end)) {
+                    rs.current_ngts = countVCFSamples(line, end);
+                    if (rs.current_ngts <= 0) error = "Failed to determine number of samples from VCF header in " + filename;
+                }
+                c->begin = std::min(c->text.size, size_t(end - text) + 1);
+                if (!error.empty()) break;
+            }
+            if (!error.empty()) break;
+
+            const int ngts = rs.current_ngts;
+            parsing.push(parsers.enqueue([this, c, &filename, ngts, xp] {
+                if (ngts > 0) parseVCFChunk(*c, filename, ngts, xp);
+                return c;
+            }));
+            if (parsing.size() >= maxParsing) mergeFirst();
+            readNext();
+        }
+        while (error.empty() && !parsing.empty()) mergeFirst();
+    }
+    if (!error.empty()) HANDLE_ERROR(error);
     return rs;
 }
 
