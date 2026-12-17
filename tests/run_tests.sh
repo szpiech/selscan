@@ -167,7 +167,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12 few-individuals citations"
+algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12 few-individuals ehh12-monomorphic citations"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -1259,6 +1259,14 @@ if selected pbwt-xp; then
     identical "pbwt-xp:multistat:xpehh" bm.xpehh.out bs.xpehh.out
 fi
 
+# mono.hap: 6 haplotypes. Every 7th locus is monomorphic, and the others are
+# singletons, so going outwards from a monomorphic locus the haplotypes become
+# unique one at a time.
+mono_fixture() {
+    awk 'BEGIN { for (h=1;h<=6;h++) for (l=1;l<=42;l++) printf "%d%s", (l % 7 == h), (l < 42 ? " " : "\n") }' > mono.hap
+    head -n 42 example.map > mono.map
+}
+
 if selected pbwt-ihh12; then
     EX="--hap example.hap --map example.map"; e=ihh12.out
     both "pbwt-ihh12:alt" ihh12.alt.out --ihh12 --alt $EX
@@ -1277,10 +1285,8 @@ if selected pbwt-ihh12; then
     head -n 12 example.hap > rows12.hap
     both "pbwt-ihh12:all-unique" $e --ihh12 --cutoff 0.001 --max-extend 0 --hap rows12.hap --map example.map
     both "pbwt-ihh12:all-unique-alt" ihh12.alt.out --ihh12 --alt --cutoff 0.001 --max-extend 0 --hap rows12.hap --map example.map
-    # Monomorphic cores, which only --maf 0 keeps. Here every 7th locus is one,
-    # and the others are singletons, so groups split off one at a time.
-    awk 'BEGIN { for (h=1;h<=6;h++) for (l=1;l<=42;l++) printf "%d%s", (l % 7 == h), (l < 42 ? " " : "\n") }' > mono.hap
-    head -n 42 example.map > mono.map
+    # monomorphic cores, which only --maf 0 keeps
+    mono_fixture
     both "pbwt-ihh12:monomorphic" $e --ihh12 --maf 0 --keep-low-freq --cutoff 0.001 --max-extend 0 --hap mono.hap --map mono.map
     if awk -F'\t' 'NR>1 && $4==0 {n++} END {exit !n}' bc.$e; then pass "pbwt-ihh12:monomorphic-scored"
     else fail "pbwt-ihh12:monomorphic-scored" "no monomorphic core in the table"; fi
@@ -1339,6 +1345,23 @@ if selected few-individuals; then
             if [ "$RC" -eq 0 ]; then pass "few-individuals:$((n/2)):${t#--}"; else fail "few-individuals:$((n/2)):${t#--}" "exit $RC"; fi
         done
     done
+fi
+
+if selected ehh12-monomorphic; then
+    # A monomorphic query locus is one group of haplotypes. It used to count as
+    # two, and the last split was written past the end of an array; only the
+    # sanitizer build is sure to see that. At offset t < 5 the groups are one of
+    # 6-t and t single haplotypes, so EHH is (6-t)(5-t)/30 and EHH12 adds
+    # 2(6-t)/30 from t = 1; from offset 5 on they are 0 and 2/30.
+    mono_fixture
+    printf '1.000000 1.000000 0.000000\n0.666667 1.000000 0.000000\n0.400000 0.666667 0.000000\n0.200000 0.400000 0.000000\n0.066667 0.200000 0.000000\n0.000000 0.066667 0.000000\n' > em_want.txt
+    run em.log --ehh12 Locus20 --maf 0 --keep-low-freq --hap mono.hap --map mono.map --out em; rc=$RC
+    if [ "$rc" -eq 0 ]; then pass "ehh12-monomorphic:status"; else fail "ehh12-monomorphic:status" "exit $rc"; fi
+    f=em.ehh12.Locus20.out
+    awk -F'\t' 'NR>1 && $2>=0 {print $4, $5, $6}' $f 2>/dev/null | head -n 6 > em_up.txt
+    awk -F'\t' 'NR>1 && $2<=0 {a[++n]=$4 " " $5 " " $6} END {for (i=n;i>n-6&&i>0;i--) print a[i]}' $f 2>/dev/null > em_down.txt
+    identical "ehh12-monomorphic:upstream" em_want.txt em_up.txt
+    identical "ehh12-monomorphic:downstream" em_want.txt em_down.txt
 fi
 
 if selected citations; then

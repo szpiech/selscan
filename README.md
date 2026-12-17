@@ -425,6 +425,7 @@ in the construction of your haplotypes please use the --keep-low-freq flag.
 Unreleased
     - NEW: --algorithm pbwt computes iHS, nSL, XP-EHH, XP-nSL and iHH12 with the positional Burrows-Wheeler transform (Han and Manica 2026, https://doi.org/10.64898/2026.12.15.774234). Scores are the same as with the default, --algorithm classic. On 2,000 haplotypes x 20,000 loci, whole runs were 7-12 times faster with one thread and 2-4 times faster with eight.
     - Fixed: iHH12 at monomorphic loci, which only --maf 0 keeps, counted one haplotype group too many. Scores there were wrong, and small samples could crash.
+    - Fixed: --ehh12 at a monomorphic locus could write past the end of an array.
     - Fixed: --unphased with one or two individuals wrote past the end of an array.
 
 12NOV2026 - selscan v3.1.0: Bug fixes, corrected definitions, and faster loading and scans.
