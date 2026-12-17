@@ -933,7 +933,7 @@ void IHS::main() {
         return;
     }
 
-    std::thread progressBarThread(displayProgressBar, std::ref(hm->currentProcessed), hm->hapData->nloci); // Launch the progress bar in a separate thread
+    ProgressBar bar(hm->hapData->nloci);   // before the pool, so that it outlives the workers
     ThreadPool pool(p.numThreads);
 
     if(!p.WRITE_DETAILED_IHS){
@@ -963,10 +963,9 @@ void IHS::main() {
             writeRow(locus, ihh1_ihh0);
 
             locus++;
-            hm->currentProcessed++;
+            bar.count++;
             assert(locus<=hm->mapData->nloci);
         }
-        progressBarThread.join();
     }
 
     if(p.WRITE_DETAILED_IHS){
@@ -987,10 +986,9 @@ void IHS::main() {
 
             writeDetailRow(locus, ihh);
             locus++;
-            hm->currentProcessed++;
+            bar.count++;
             assert(locus<=hm->mapData->nloci);
         }
-        progressBarThread.join();
     }
 
     DBG("DEBUG::: IHS done."<<endl);

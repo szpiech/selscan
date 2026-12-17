@@ -97,7 +97,6 @@ public:
     ofstream* flog;
     // ofstream* fout;
 
-    std::atomic<int> currentProcessed = 0;
 
 
 

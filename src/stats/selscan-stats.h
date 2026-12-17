@@ -412,17 +412,6 @@ class SelscanStats {
         }
 
 
-        /// @brief Display progress bar
-        void static displayProgressBar(std::atomic<int>& current, int total) {
-            while (current < total) {
-                drawProgressBar(current, total);
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));  // Update interval
-            }
-            // Final display to complete the progress bar at 100%
-            drawProgressBar(total, total);
-            std::cout << std::endl;
-        }
-
         bool nextLocOutOfBounds(int locus, bool downstream){
             if(downstream){ 
                 if(locus-1 < 0){
