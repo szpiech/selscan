@@ -167,7 +167,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12"
+algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12 few-individuals"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -1220,7 +1220,7 @@ if selected pbwt-xp; then
         if [ -z "$ph" ]; then
             both "pbwt-xp:wagh:$n" $st.out $S --wagh --trunc-ok $XH
             sizes="2,3 3,2 1,2 2,63"
-        else sizes="2,4 4,2 2,6"; fi
+        else sizes="2,2 2,4 4,2 2,6 6,8"; fi
         for z in $sizes; do
             head -n ${z%,*} xa.hap > xs1.hap; tail -n ${z#*,} example2.p2.hap | awk '{NF=8324; print}' > xs2.hap
             for w in "" $([ -z "$ph" ] && echo --wagh) --alt; do
@@ -1322,6 +1322,21 @@ if selected pbwt-ihh12; then
         for st in ihs ihh12; do
             run s.log --$st --algorithm pbwt --vcf p1.vcf.gz --pmap $keep --out bs
             identical "pbwt-ihh12:multistat:$st$keep" bm.$st.out bs.$st.out
+        done
+    done
+fi
+
+if selected few-individuals; then
+    # The unphased kernels keep up to 3 genotype classes in an array that had
+    # one entry per individual. Only the sanitizer build sees the overrun with
+    # 1 or 2 individuals; elsewhere these checks test the exit status alone.
+    for n in 2 4; do
+        head -n $n example.hap > fi$n.hap
+        for st in "--ihs" "--nsl" "--xpehh --ref fi2.hap" "--xpnsl --ref fi4.hap" "--ehh Locus4077"; do
+            head -n 2 example.hap > fi2.hap; head -n 4 example.hap > fi4.hap
+            run fi.log $st --unphased --trunc-ok --hap fi$n.hap --map example.map --out fi
+            t=${st%% *}
+            if [ "$RC" -eq 0 ]; then pass "few-individuals:$((n/2)):${t#--}"; else fail "few-individuals:$((n/2)):${t#--}" "exit $RC"; fi
         done
     done
 fi

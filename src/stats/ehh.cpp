@@ -354,7 +354,9 @@ void EHH::calc_ehh_unidirection_unphased(int locus, bool downstream){
 
     const int numHaps = hm->hapData->nhaps;
 
-    std::unique_ptr<int[]> group_count_own(new int[numHaps]()), group_id_own(new int[numHaps]()), group_core_own(new int[numHaps]());
+    // one entry per group; the 3 genotype classes need 3 even with 1 or 2 individuals
+    const int maxGroups = std::max(3, numHaps);
+    std::unique_ptr<int[]> group_count_own(new int[maxGroups]()), group_id_own(new int[numHaps]()), group_core_own(new int[maxGroups]());
     std::unique_ptr<bool[]> is1_own(new bool[numHaps]()), is2_own(new bool[numHaps]());
     int* group_count = group_count_own.get();
     int* group_id = group_id_own.get();

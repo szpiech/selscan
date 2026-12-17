@@ -89,7 +89,9 @@ OutputUnphasedIHH IHS::calc_ehh_unidirection_unphased(int locus, bool downstream
 
     // P4: owned by unique_ptr so every return path frees them (the early
     // returns for skipped cores leaked them)
-    std::unique_ptr<int[]> group_count_own(new int[numHaps]), group_id_own(new int[numHaps]), group_core_own(new int[numHaps]);
+    // one entry per group; the 3 genotype classes need 3 even with 1 or 2 individuals
+    const int maxGroups = std::max(3, numHaps);
+    std::unique_ptr<int[]> group_count_own(new int[maxGroups]()), group_id_own(new int[numHaps]), group_core_own(new int[maxGroups]());
     std::unique_ptr<bool[]> is1_own(new bool[numHaps]), is2_own(new bool[numHaps]);
     int* group_count = group_count_own.get();
     int* group_id = group_id_own.get();
@@ -101,7 +103,6 @@ OutputUnphasedIHH IHS::calc_ehh_unidirection_unphased(int locus, bool downstream
     double ciHH[3] = {0,0,0};
     
     for(int i = 0; i<numHaps; i++){ //hopefully this will be vectorized with compile time flags
-        group_count[i] = 0;
         is1[i] = false;
         is2[i] = false;
     }
@@ -879,8 +880,8 @@ void IHS::main_pbwt() {
         // The sign of an unphased score depends on which of two log ratios is
         // larger. When they are equal, rounding decides, and only the classic
         // sums round as the classic algorithm does. It also writes the log
-        // messages of the locus. It needs three individuals to run safely.
-        if (unphased && nhaps >= 3 && scored(down) && scored(up)
+        // messages of the locus.
+        if (unphased && scored(down) && scored(up)
             && std::fabs(log10(iHH2 / ciHH2) - log10(iHH0 / ciHH0)) < 1e-9) {
             writeRow(i, calc_ihh1(i));
             continue;

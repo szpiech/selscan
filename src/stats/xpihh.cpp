@@ -87,29 +87,14 @@ pair<double, double> XPIHH::calc_ehh_unidirection_unphased(int locus,  bool down
     p2->nhaps = hm->hapData2->nhaps;
     pooled->nhaps = p1->nhaps + p2->nhaps;
 
-    p1->group_count = new int[p1->nhaps];
-    p2->group_count = new int[p2->nhaps];
-    pooled->group_count = new int[pooled->nhaps];
+    // one entry per group; the 3 genotype classes need 3 even with 1 or 2 individuals
+    p1->group_count = new int[std::max(3, p1->nhaps)]();
+    p2->group_count = new int[std::max(3, p2->nhaps)]();
+    pooled->group_count = new int[std::max(3, pooled->nhaps)]();
 
     p1->group_id = new int[p1->nhaps];
     p2->group_id = new int[p2->nhaps];
     pooled->group_id = new int[pooled->nhaps];
-
-    // init group_count and group_id  to 0
-    for(int i = 0; i< p1->nhaps; i++){
-        p1->group_count[i] = 0;
-        //p1->group_id[i] = 0;
-        pooled->group_count[i] = 0;
-        //pooled->group_id[i] = 0;
-    }
-
-     // init  group_count and group_id to 0
-    for(int i = 0; i< p2->nhaps; i++){
-        p2->group_count[i] = 0;
-        //p2->group_id[i] = 0;
-        pooled->group_count[p1->nhaps + i] = 0;
-        //pooled->group_id[p1->nhaps + i] = 0;
-    }
 
     p1->n_c[1] = hm->hapData->get_n_c1(locus);
     p2->n_c[1] = hm->hapData2->get_n_c1(locus);
