@@ -171,7 +171,8 @@ ihs-hap nsl-thap xpehh-hap ihs-tped ihs-gap nsl-gap ihh12-gap ihs-gap100 nsl-gap
 norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
-norm-robust errors numeric-args arg-messages ehh-unphased-multi help"
+norm-robust errors numeric-args arg-messages ehh-unphased-multi help
+algorithm"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -1057,6 +1058,31 @@ if selected help; then
     run ce.log --ihs --vcf p1.vcf.gz --pmap --out ce
     n=$(grep -c -- '--out ce' ce.log)
     if [ "$n" = 1 ]; then pass "cmdline-echoed-once"; else fail "cmdline-echoed-once" "command line printed $n times"; fi
+fi
+
+if selected algorithm; then
+    # rejects <check> <message> args... : exit 1 with the message
+    rejects() {
+        local name="$1" want="$2"; shift 2
+        run al.log "$@" --out al_bad
+        if [ "$RC" -eq 1 ] && grep -q -- "$want" al.log; then pass "$name"
+        else fail "$name" "exit $RC (expected 1 with '$want')"; fi
+    }
+    rejects algorithm:bad-value "--algorithm must be classic or pbwt" --ihs --algorithm fast --vcf p1.vcf.gz --pmap
+    rejects algorithm:multi-chr "does not support --multi-chr" --ihs --algorithm pbwt --multi-chr 1 --vcf p1.vcf.gz --pmap
+    rejects algorithm:ehhs "does not support --ehhs" --ihs --algorithm pbwt --ehhs 29243 --vcf p1.vcf.gz --pmap
+    echo '{"params": [{"algorithm": 3}]}' > al_bad.json
+    rejects algorithm:json-bad 'al_bad.json params\[0\]: "algorithm" must be a string' --ihs --vcf p1.vcf.gz --pmap --multi-param al_bad.json
+    run al1.log --ihs --vcf p1.vcf.gz --pmap --out al_d
+    run al2.log --ihs --vcf p1.vcf.gz --pmap --algorithm classic --out al_c
+    identical "algorithm:classic-default" al_d.ihs.out al_c.ihs.out
+    if grep -qx 'Algorithm: classic' al_d.ihs.log; then pass "algorithm:log"; else fail "algorithm:log" "no 'Algorithm: classic' line in the log"; fi
+    # --pi, --ehh and --ehh12 have no PBWT version: same output, and a note
+    run al3.log --pi --vcf p1.vcf.gz --pmap --out al_p
+    run al4.log --pi --vcf p1.vcf.gz --pmap --algorithm pbwt --out al_q; rc=$RC
+    identical "algorithm:pi-unchanged" al_p.pi.100bp.out al_q.pi.100bp.out
+    if [ "$rc" -eq 0 ] && grep -q 'NOTE: --ehh, --ehh12 and --pi do not use the PBWT' al_q.pi.log; then pass "algorithm:note"
+    else fail "algorithm:note" "exit $rc, or no NOTE in the log"; fi
 fi
 
 # ---------------------------------------------------------------- summary

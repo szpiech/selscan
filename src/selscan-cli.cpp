@@ -22,6 +22,7 @@
 void initalizeParameters(param_t &params,int argc, char *argv[]){
 	params.setPreamble(PREAMBLE);
     params.addFlag(ARG_THREAD, DEFAULT_THREAD, "", HELP_THREAD);
+    params.addFlag(ARG_ALGORITHM, DEFAULT_ALGORITHM, "", HELP_ALGORITHM);
     params.addFlag(ARG_FILENAME_POP1, DEFAULT_FILENAME_POP1, "", HELP_FILENAME_POP1);
     params.addFlag(ARG_FILENAME_POP2, DEFAULT_FILENAME_POP2, "", HELP_FILENAME_POP2);
 
@@ -223,6 +224,7 @@ void getBaseParamFromCmdLine(param_t& params, param_main &p){
     p.query_ehh12 = params.getStringFlag(ARG_EHH12);
 
     p.numThreads = params.getIntFlag(ARG_THREAD);
+    p.ALGORITHM = params.getStringFlag(ARG_ALGORITHM);
     p.SCALE_PARAMETER = params.getIntFlag(ARG_GAP_SCALE);
     p.MAX_GAP = params.getIntFlag(ARG_MAX_GAP);
 
@@ -434,6 +436,21 @@ void checkParameters(param_main &p){
         }
     */
 
+    if (p.ALGORITHM != "classic" && p.ALGORITHM != "pbwt") {
+        HANDLE_ERROR_NOLOG(ARG_ALGORITHM + " must be classic or pbwt (found " + p.ALGORITHM + ").");
+    }
+    if (p.ALGORITHM == "pbwt") {
+        const string no = ARG_ALGORITHM + " pbwt does not support ";
+        // both options are hidden and unfinished
+        if (p.MULTI_CHR) HANDLE_ERROR_NOLOG(no + ARG_MULTI_CHR + ".");
+        if (p.CALC_EHHS) HANDLE_ERROR_NOLOG(no + ARG_EHHS + ".");
+        if (p.CALC_IHS) HANDLE_ERROR_NOLOG(no + ARG_IHS + " yet.");
+        if (p.CALC_NSL) HANDLE_ERROR_NOLOG(no + ARG_NSL + " yet.");
+        if (p.CALC_XP) HANDLE_ERROR_NOLOG(no + ARG_XP + " yet.");
+        if (p.CALC_XPNSL) HANDLE_ERROR_NOLOG(no + ARG_XPNSL + " yet.");
+        if (p.CALC_SOFT) HANDLE_ERROR_NOLOG(no + ARG_SOFT + " yet.");
+    }
+
     if(p.MISSING_ALLOWED){
         HANDLE_ERROR_NOLOG("--missing flag is still under development, so it is disabled in this version.");
     }
@@ -602,7 +619,8 @@ void jsonParse(param_main &base_p, vector<param_main> &multi_params){
     const string MAF = ARG_MAF.substr(2);
     const string MAX_EXTEND_NSL = ARG_MAX_EXTEND_NSL.substr(2);
     const string CUTOFF = ARG_CUTOFF.substr(2);
-    const string allowed = MAF + ", " + CUTOFF + ", " + MAX_EXTEND + ", " + MAX_EXTEND_NSL;
+    const string ALGORITHM = ARG_ALGORITHM.substr(2);
+    const string allowed = MAF + ", " + CUTOFF + ", " + MAX_EXTEND + ", " + MAX_EXTEND_NSL + ", " + ALGORITHM;
 
     size_t idx = 0;
     for (const auto& param : data["params"]) {
@@ -615,6 +633,8 @@ void jsonParse(param_main &base_p, vector<param_main> &multi_params){
                 if (!v.is_number()) throw runtime_error(where + ": \"" + key + "\" must be a number.");
             } else if (key == MAX_EXTEND || key == MAX_EXTEND_NSL) {
                 if (!v.is_number_integer()) throw runtime_error(where + ": \"" + key + "\" must be an integer.");
+            } else if (key == ALGORITHM) {
+                if (!v.is_string()) throw runtime_error(where + ": \"" + key + "\" must be a string.");
             } else {
                 throw runtime_error(where + ": unknown key \"" + key + "\" (allowed: " + allowed + ").");
             }
@@ -624,6 +644,7 @@ void jsonParse(param_main &base_p, vector<param_main> &multi_params){
         if (param.contains(MAF)) p.MAF = param[MAF].get<double>();
         if (param.contains(MAX_EXTEND)) p.MAX_EXTEND = param[MAX_EXTEND].get<int>();
         if (param.contains(MAX_EXTEND_NSL)) p.MAX_EXTEND_NSL = param[MAX_EXTEND_NSL].get<int>();
+        if (param.contains(ALGORITHM)) p.ALGORITHM = param[ALGORITHM].get<string>();
         if (param.contains(CUTOFF)) p.EHH_CUTOFF = param[CUTOFF].get<double>();
         checkParameters(p);
         multi_params.push_back(p);

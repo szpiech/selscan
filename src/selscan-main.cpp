@@ -164,6 +164,12 @@ void runStat(std::unique_ptr<HapMap>& hm, param_main &p)
         *(hm->flog)<<"WARNING: Running in multi-maf mode. Make sure parameters are consistent across runs.\n";
     }
 
+    if (p.ALGORITHM == "pbwt" && (p.SINGLE_EHH || p.SINGLE_EHH12 || p.CALC_PI)) {
+        const string note = "NOTE: --ehh, --ehh12 and --pi do not use the PBWT; they are computed as with --algorithm classic.";
+        cerr << note << "\n";
+        *(hm->flog) << note << "\n";
+    }
+
     // @@ EXPERIMENTAL: instead of else if allow all to run
     if (p.SINGLE_EHH)
     {

@@ -22,6 +22,7 @@ struct param_main{
     string outFilename;
     string query;
     string query_ehh12;
+    string ALGORITHM = "classic";   // "classic" or "pbwt"
 
     bool TPED, VCF, THAP;
 

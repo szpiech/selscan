@@ -144,6 +144,9 @@ class SelscanStats {
         LOG("Output file: " + p.outFilename);
 
         
+        // PI always uses the classic code (runStat prints a note)
+        LOG("Algorithm: " + (statname == "pi" ? string("classic") : p.ALGORITHM));
+        if (p.ALGORITHM == "pbwt" && statname != "pi") LOG(PBWT_CITATION);
         LOG("Threads: " + std::to_string(p.numThreads));
         LOG("Scale parameter: " + std::to_string(p.SCALE_PARAMETER));
         LOG("Max gap parameter: " + std::to_string(p.MAX_GAP));

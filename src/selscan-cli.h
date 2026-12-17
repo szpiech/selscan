@@ -113,6 +113,19 @@ To calculate XP-EHH:\n\
 \n\
 ./selscan --xpehh --vcf <vcf> --vcf-ref <vcf> --map <mapfile> --out <outfile>\n";
 
+// Written to the log of every --algorithm pbwt run.
+const string PBWT_CITATION = "PBWT algorithm: J-X Han and A Manica (2026) tidygensel and gensel: exact EHH-based selection scans\n\
+  with the positional Burrows-Wheeler transform. bioRxiv 2026.12.15.774234. https://doi.org/10.64898/2026.12.15.774234\n\
+  R Durbin (2014) Efficient haplotype matching and storage using the positional Burrows-Wheeler transform (PBWT).\n\
+  Bioinformatics 30: 1266-1272. https://doi.org/10.1093/bioinformatics/btu014";
+
+const string ARG_ALGORITHM = "--algorithm";
+const string DEFAULT_ALGORITHM = "classic";
+const string HELP_ALGORITHM = "Algorithm for iHS, nSL, XP-EHH, XP-nSL and iHH12: classic (extend\n\
+\thaplotypes from each core) or pbwt (positional Burrows-Wheeler transform;\n\
+\tHan and Manica 2026). Both give the same scores. EHH, EHH12 and pi\n\
+\talways use classic.";
+
 const string ARG_THREAD = "--threads";
 const int DEFAULT_THREAD = 1;   // PI decision (3.1.0); 3.0.1 used the hardware thread count
 const string HELP_THREAD = "The number of threads to spawn during the calculation.\n\

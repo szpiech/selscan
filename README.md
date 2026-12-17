@@ -118,6 +118,12 @@ To calculate XP-EHH:
 
 ----------Command Line Arguments----------
 
+--algorithm <string>: Algorithm for iHS, nSL, XP-EHH, XP-nSL and iHH12: classic (extend
+	haplotypes from each core) or pbwt (positional Burrows-Wheeler transform;
+	Han and Manica 2026). Both give the same scores. EHH, EHH12 and pi
+	always use classic.
+	Default: classic
+
 --alt <bool>: Set this flag to calculate homozygosity based on the sum of the
 	squared haplotype frequencies in the observed data instead of using
 	binomial coefficients.
