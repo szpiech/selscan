@@ -205,7 +205,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm pbwt-ihs pbwt-unphased pbwt-xp"
+algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -282,7 +282,8 @@ golden() {
 }
 PBWT_CASES="ihs ihs-detail ihs-alt ihs-keep nsl ihs-hap nsl-thap ihs-tped ihs-gap nsl-gap ihs-gap100 nsl-gap100
 ihs-unphased ihs-unphased-keep nsl-unphased
-xpehh xpehh-wagh xpnsl xpehh-unphased xpehh-alt xpehh-unphased-alt xpnsl-unphased xpehh-hap"
+xpehh xpehh-wagh xpnsl xpehh-unphased xpehh-alt xpehh-unphased-alt xpnsl-unphased xpehh-hap
+ihh12 ihh12-gap ihh12-gap100"
 
 golden ihs            ihs.out          -- --ihs --vcf p1.vcf.gz --pmap
 golden ihs-detail     ihs.out          -- --ihs --ihs-detail --vcf p1.vcf.gz --pmap
@@ -1290,6 +1291,56 @@ if selected pbwt-xp; then
     run s.log --xpehh --algorithm pbwt --vcf p1.vcf.gz --vcf-ref p2.vcf.gz --pmap --out bs
     identical "pbwt-xp:multistat:ihs" bm.ihs.out bs.ihs.out
     identical "pbwt-xp:multistat:xpehh" bm.xpehh.out bs.xpehh.out
+fi
+
+if selected pbwt-ihh12; then
+    EX="--hap example.hap --map example.map"; e=ihh12.out
+    both "pbwt-ihh12:alt" ihh12.alt.out --ihh12 --alt $EX
+    both "pbwt-ihh12:trunc-ok" $e --ihh12 --trunc-ok $EX
+    both "pbwt-ihh12:maf0" $e --ihh12 --maf 0 --keep-low-freq $EX
+    both "pbwt-ihh12:cutoff0.5" $e --ihh12 --cutoff 0.5 $EX
+    both "pbwt-ihh12:short-limit" $e --ihh12 --max-extend 20000 --threads 4 $EX
+    both "pbwt-ihh12:no-limit" $e --ihh12 --trunc-ok --max-extend 0 --threads 4 $EX
+    for n in 2 4 6; do
+        head -n $n example.hap > rows$n.hap
+        for a in "" --alt; do
+            MAY_BE_EMPTY=1 both "pbwt-ihh12:$n-haplotypes$a" ihh12${a:+.alt}.out --ihh12 $a --trunc-ok --hap rows$n.hap --map example.map
+        done
+    done
+    # few haplotypes become unique while EHH12 is still above the cutoff
+    head -n 12 example.hap > rows12.hap
+    both "pbwt-ihh12:all-unique" $e --ihh12 --cutoff 0.001 --max-extend 0 --hap rows12.hap --map example.map
+    both "pbwt-ihh12:all-unique-alt" ihh12.alt.out --ihh12 --alt --cutoff 0.001 --max-extend 0 --hap rows12.hap --map example.map
+    # Monomorphic cores, which only --maf 0 keeps, count one group more. Here
+    # every 7th locus is one, and the others are singletons, so groups split off
+    # one at a time (the classic kernel overruns its array if two do at the end).
+    awk 'BEGIN { for (h=1;h<=6;h++) for (l=1;l<=42;l++) printf "%d%s", (l % 7 == h), (l < 42 ? " " : "\n") }' > mono.hap
+    head -n 42 example.map > mono.map
+    both "pbwt-ihh12:monomorphic" $e --ihh12 --maf 0 --keep-low-freq --cutoff 0.001 --max-extend 0 --hap mono.hap --map mono.map
+    if awk -F'\t' 'NR>1 && $4==0 {n++} END {exit !n}' bc.$e; then pass "pbwt-ihh12:monomorphic-scored"
+    else fail "pbwt-ihh12:monomorphic-scored" "no monomorphic core in the table"; fi
+    for n in 1 2 3; do
+        first_loci $n
+        MAY_BE_EMPTY=1 both "pbwt-ihh12:$n-loci" $e --ihh12 --trunc-ok --hap few$n.hap --map few$n.map
+    done
+    run x1.log --ihh12 --algorithm pbwt --threads 1 $EX --out x1
+    run x4.log --ihh12 --algorithm pbwt --threads 4 $EX --out x4
+    identical "pbwt-ihh12:threads" x1.$e x4.$e
+    # --max-extend 0 and a low cutoff: edge one way, gap the other
+    both "pbwt-ihh12:gap" $e --ihh12 --hap example.hap --map gap.map
+    for a in "" "--cutoff 0.001 --max-extend 0"; do
+        run bc.log --ihh12 $a --hap example.hap --map gap.map --out bc
+        run bp.log --ihh12 $a --algorithm pbwt --hap example.hap --map gap.map --out bp
+        grep ^WARNING bc.ihh12.log | sort > w1.txt; grep ^WARNING bp.ihh12.log | sort > w2.txt
+        identical "pbwt-ihh12:warnings${a:+-no-limit}" w1.txt w2.txt
+    done
+    for keep in "" "--keep-low-freq"; do
+        run m.log --ihs --ihh12 --algorithm pbwt --vcf p1.vcf.gz --pmap $keep --out bm
+        for st in ihs ihh12; do
+            run s.log --$st --algorithm pbwt --vcf p1.vcf.gz --pmap $keep --out bs
+            identical "pbwt-ihh12:multistat:$st$keep" bm.$st.out bs.$st.out
+        done
+    done
 fi
 
 # ---------------------------------------------------------------- summary

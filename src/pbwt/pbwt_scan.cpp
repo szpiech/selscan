@@ -28,7 +28,6 @@
 
 #include <algorithm>
 #include <future>
-#include <stdexcept>
 
 #include "../thread_pool.h"
 #include "ehh_curve.h"
@@ -117,11 +116,12 @@ public:
                 CoreResult& r = result[axis.locus(q)];
                 switch (opt.kind) {
                 case Kind::Cross:
+                case Kind::Ihh12:
                     // Haplotypes identical from here to the site where the last
                     // core stopped are also identical from that core, so this
                     // core stops there at the latest.
                     if (lastCore >= 0) cap = std::min(limit, lastT + (q - lastCore));
-                    r = cross(pbwt, q, cap, limit, lastT);
+                    r = opt.kind == Kind::Cross ? cross(pbwt, q, cap, limit, lastT) : ihh12(pbwt, q, cap, limit, lastT);
                     break;
                 case Kind::SingleUnphased:
                     if (lastCore >= 0 && !opt.nsl) cap = std::min(limit, lastT + lastT / 4 + 8);   // a guess
@@ -261,6 +261,32 @@ private:
         return normalizer(n1, false) + normalizer(pop.nhaps - n1, false);
     }
 
+    CoreResult ihh12(const Pbwt& pbwt, int q, int cap, int limit, int& lastT) {
+        // selscan counts one group too many at a monomorphic core, so there it
+        // stops when all haplotypes but two are unique.
+        const int n1 = pop1.hapEntries[axis.locus(q)].hapbitset->num_1s;
+        const int allUnique = n1 == 0 || n1 == M ? M - 1 : M;
+        const double norm = normalizer(M, opt.alt);
+        const int T = findStop(q, cap, limit, lastT, [&](int c) {
+            ehh12Curve(pbwt.div(), q, c, groups);
+            ehh0.offset = groups.offset;
+            ehh0.value.resize(groups.offset.size());
+            int unique = NO_STOP;
+            for (size_t i = 0; i < groups.offset.size(); i++) {
+                ehh0.value[i] = (homozygosity(groups.pairs[i], M, opt.alt) + 2.0 * groups.top1[i] * groups.top2[i]) / norm;
+                if (unique == NO_STOP && groups.groups[i] >= allUnique) unique = std::max(1, groups.offset[i]);
+            }
+            return std::min(firstAtOrBelow(ehh0, opt.cutoff), unique);
+        });
+
+        CoreResult r;
+        const Extent e = axis.resolve(q, T, opt.trunc);
+        r.stop = e.stop;
+        r.gapBp = e.gapBp;
+        if (e.stop == Stop::Ok || e.stop == Stop::EdgeTruncated) r.v[0] = axis.integrate(ehh0, q, e.T);
+        return r;
+    }
+
     const HapData& pop1;
     const HapData* pop2;
     const SweepAxis& axis;
@@ -272,6 +298,7 @@ private:
     std::vector<uint8_t> sym;
     CurveBuilder builder;
     StepCurve pairs0, pairs1, pairs2, pairs01, pairs12, pooled[3];
+    Ehh12Curve groups;
     ValueCurve ehh0, ehh1, ehh2, complement;
 };
 
@@ -279,8 +306,6 @@ private:
 
 std::vector<CoreResult> scanDirection(const HapData& pop1, const HapData* pop2,
     const SweepAxis& axis, const std::vector<char>& isCore, const ScanOptions& opt) {
-    if (opt.kind == Kind::Ihh12) throw std::logic_error("PBWT scan: statistic not implemented");
-
     std::vector<CoreResult> result(isCore.size());
     const int n = axis.size();
     const int chunks = std::max(1, std::min(opt.threads, n / MIN_CHUNK));

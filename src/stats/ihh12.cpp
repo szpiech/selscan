@@ -271,6 +271,41 @@ double IHH12::calc_ehh_unidirection(int locus, bool downstream){
 }
 
 
+/// @brief Write the output row of a locus, unless it was skipped.
+void IHH12::writeRow(int locus, double ihh12)
+{
+    if (ihh12 == skipLocusDouble()) return;
+    const MapEntry &m = hm->mapData->mapEntries[locus];
+    (*fout) << m.chr << "\t" << m.locusName << "\t" << m.physicalPos << "\t"
+            << hm->hapData->calcFreq(locus) << "\t" << ihh12 << endl;
+}
+
+/// @brief --algorithm pbwt: same loci and scores as calc_ihh12_at_locus(),
+/// from one PBWT sweep in each direction.
+void IHH12::main_pbwt()
+{
+    const int nloci = hm->mapData->nloci;
+    std::vector<char> isCore(nloci);
+    for (int i = 0; i < nloci; i++) isCore[i] = !hm->hapData->below_maf(i, p.MAF);
+
+    const PbwtScan scan = pbwtScan(pbwt::Kind::Ihh12, false, max_extend, true, isCore);
+
+    for (int i = 0; i < nloci; i++) {
+        if (!isCore[i]) {
+            (*flog) << "WARNING: locus " << hm->mapData->mapEntries[i].locusName
+                    << " (pos " << hm->mapData->mapEntries[i].physicalPos << ") has MAF < "
+                    << std::to_string(p.MAF) << ". Skipping this locus.\n";
+            continue;
+        }
+        const pbwt::CoreResult &down = scan.down[i], &up = scan.up[i];
+        logStop(i, down);
+        if (!scored(down)) continue;
+        logStop(i, up);
+        if (!scored(up)) continue;
+        writeRow(i, down.v[0] + up.v[0]);
+    }
+}
+
 void IHH12::main()
 {
     init_global_fout("ihh12");
@@ -280,6 +315,12 @@ void IHH12::main()
     }
 
     std::cerr << "Starting iHH12 calculations."<<endl;
+
+    (*fout) << "chr\tid\tpos\tfreq\tihh12\n";
+    if (p.ALGORITHM == "pbwt") {
+        main_pbwt();
+        return;
+    }
 
     ThreadPool pool(p.numThreads);
     std::vector< std::future<double> > results;
@@ -292,19 +333,8 @@ void IHH12::main()
     }
 
     int i = 0;
-    (*fout) << "chr\tid\tpos\tfreq\tihh12\n";
     for(auto && result: results){ // this is a blocking call
-        double ihh12 = result.get(); 
-
-        if(ihh12 != skipLocusDouble()){
-            (*fout) << hm->mapData->mapEntries[i].chr << "\t"
-            << hm->mapData->mapEntries[i].locusName << "\t"
-                    << hm->mapData->mapEntries[i].physicalPos << "\t"
-                    //<< hm->mapData->mapEntries[i].geneticPos << "\t"
-                    << hm->hapData->calcFreq(i) << "\t"  //<< freq1[i] << "\t"
-                    << ihh12  << endl;     
-        }
-
+        writeRow(i, result.get());
         i++;
         assert(i <= hm->mapData->nloci);
     }

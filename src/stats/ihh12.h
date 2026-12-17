@@ -121,6 +121,8 @@ class IHH12 : public SelscanStats{
         void updateEHH_from_split(const GroupSplitMap& m, IHH12_ehh_data* p);
     
     private:
+        void writeRow(int locus, double ihh12);
+        void main_pbwt();
         double calc_ihh12_at_locus(int locus);
         double calc_ehh_unidirection(int locus, bool downstream);
 };
