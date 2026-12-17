@@ -37,6 +37,7 @@ namespace pbwt {
 
 namespace {
 
+const int PROGRESS_STEP = 256;     // sites between updates of the progress count
 const int MIN_CHUNK = 2000;        // sites; a chunk also repeats the sites its first core reaches
 
 // Homozygosity term of m haplotypes with P matching pairs, and its value when
@@ -98,6 +99,11 @@ public:
 
     // Scores the cores at steps lo..hi-1.
     void run(int lo, int hi) {
+        int reported = lo;         // sites added to the progress count
+        auto report = [&](int upTo) {
+            if (opt.progress) *opt.progress += upTo - reported;
+            reported = upTo;
+        };
         int q0 = lo;
         while (q0 < hi && !isCore[axis.locus(q0)]) q0++;
         if (q0 < hi) {
@@ -106,6 +112,7 @@ public:
             Pbwt pbwt(M, start);
             int lastCore = -1, lastT = 0;
             for (int q = start; q < hi; q++) {
+                if (q - reported >= PROGRESS_STEP) report(q);
                 loadSymbols(axis.locus(q));
                 pbwt.advance(sym.data(), unphased ? 3 : 2, q);
                 if (q < q0 || !isCore[axis.locus(q)]) continue;
@@ -134,7 +141,7 @@ public:
                 lastCore = q;
             }
         }
-        if (opt.progress) *opt.progress += hi - lo;
+        report(hi);
     }
 
 private:

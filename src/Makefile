@@ -78,7 +78,8 @@ $(BUILD)/%.o: %.cpp
 -include $(OBJS:.o=.d)
 
 UNIT := $(BUILD)/pbwt_unit$(EXE)
-UNIT_OBJS := $(BUILD)/pbwt_unit.o $(PBWT_SRCS:%.cpp=$(BUILD)/%.o)
+UNIT_OBJS := $(BUILD)/pbwt_unit.o $(PBWT_SRCS:%.cpp=$(BUILD)/%.o) $(BUILD)/pbwt/pbwt_scan.o \
+             $(BUILD)/hapmap/hapdata.o $(BUILD)/hapmap/bitset.o $(BUILD)/gzstream.o
 
 $(BUILD)/pbwt_unit.o: ../tests/pbwt_unit.cpp
 	@mkdir -p $(dir $@)

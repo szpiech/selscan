@@ -49,7 +49,7 @@ struct ScanOptions {
     bool alt, wagh, trunc;         // --alt, --wagh, --trunc-ok
     double cutoff;                 // --cutoff
     int threads;
-    std::atomic<int>* progress = nullptr;   // incremented once per site of the axis
+    std::atomic<int>* progress = nullptr;   // grows to the number of sites of the axis
 };
 
 // Extends every core in one direction. The result is indexed by locus, as is

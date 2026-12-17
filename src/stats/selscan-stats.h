@@ -7,6 +7,7 @@
 #include "groupsplit.h"
 #include "../selscan-data.h"
 #include "../pbwt/pbwt_scan.h"
+#include "../progress_bar.h"
 #include <assert.h>
 #include <cstring>
 
@@ -213,15 +214,13 @@ class SelscanStats {
         /// distances and max_extend then count sites.
         PbwtScan pbwtScan(pbwt::Kind kind, bool siteCount, int max_extend, bool filterMaf, const std::vector<char> &isCore){
             const pbwt::AxisOptions axis = {p.SCALE_PARAMETER, p.MAX_GAP, siteCount, siteCount, max_extend};
-            std::atomic<int> progress(0);
-            const pbwt::ScanOptions opt = {kind, siteCount, p.ALT, p.WAGH, p.TRUNC, p.EHH_CUTOFF, numThreads, &progress};
             const std::vector<pbwt::SiteInfo> sites = pbwtSites(filterMaf);
+            ProgressBar bar(2 * int(sites.size()));
+            const pbwt::ScanOptions opt = {kind, siteCount, p.ALT, p.WAGH, p.TRUNC, p.EHH_CUTOFF, numThreads, &bar.count};
             const HapData* pop2 = kind == pbwt::Kind::Cross ? hm->hapData2.get() : nullptr;
-            std::thread bar(displayProgressBar, std::ref(progress), 2 * int(sites.size()));
             PbwtScan r;
             r.down = pbwt::scanDirection(*hm->hapData, pop2, pbwt::SweepAxis(sites, true, axis), isCore, opt);
             r.up = pbwt::scanDirection(*hm->hapData, pop2, pbwt::SweepAxis(sites, false, axis), isCore, opt);
-            bar.join();
             return r;
         }
 
@@ -415,25 +414,13 @@ class SelscanStats {
 
         /// @brief Display progress bar
         void static displayProgressBar(std::atomic<int>& current, int total) {
-            int barWidth = 70;  // Width of the progress bar
             while (current < total) {
-                std::cout << "[";
-                int pos = barWidth * current / total;
-                for (int i = 0; i < barWidth; ++i) {
-                    if (i < pos) std::cout << "=";
-                    else if (i == pos) std::cout << ">";
-                    else std::cout << " ";
-                }
-                std::cout << "] " << int(current * 100.0 / total) << " % (" << current << "/" << total << ")\r";
-                std::cout.flush();
+                drawProgressBar(current, total);
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));  // Update interval
             }
             // Final display to complete the progress bar at 100%
-            std::cout << "[";
-            for (int i = 0; i < barWidth; ++i) {
-                std::cout << "=";
-            }
-            std::cout << "] 100 % (" << total << "/" << total << ")" << std::endl;
+            drawProgressBar(total, total);
+            std::cout << std::endl;
         }
 
         bool nextLocOutOfBounds(int locus, bool downstream){
