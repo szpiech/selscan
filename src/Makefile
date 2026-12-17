@@ -55,7 +55,7 @@ else
 endif
 override LDLIBS += $(SYSLIBS) -pthread
 
-PBWT_SRCS := pbwt/pbwt.cpp pbwt/ehh_curve.cpp
+PBWT_SRCS := pbwt/pbwt.cpp pbwt/ehh_curve.cpp pbwt/sweep_axis.cpp
 SRCS := selscan-main.cpp selscan-cli.cpp selscan-data.cpp param_t.cpp \
         norm.cpp gene.cpp binom.cpp gzstream.cpp thread_pool.cpp \
         hapmap/hapdata.cpp hapmap/mapdata.cpp hapmap/bitset.cpp \

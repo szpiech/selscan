@@ -13,6 +13,7 @@
 
 #include "../src/pbwt/ehh_curve.h"
 #include "../src/pbwt/pbwt.h"
+#include "../src/pbwt/sweep_axis.h"
 
 using std::vector;
 using std::string;
@@ -140,7 +141,96 @@ static void testMatrix(int M, int L, int nsym) {
     }
 }
 
+static bool close(double a, double b) { return std::fabs(a - b) <= 1e-12 * std::max(1.0, std::fabs(b)); }
+
+static pbwt::AxisOptions axisOptions() {
+    pbwt::AxisOptions o;
+    o.gapScale = 20000; o.maxGap = 200000; o.unitDistance = false; o.countLimit = false; o.maxExtend = 1000000;
+    return o;
+}
+
+static vector<pbwt::SiteInfo> sitesAt(const vector<int> &bp, const vector<double> &gen) {
+    vector<pbwt::SiteInfo> s;
+    for (size_t i = 0; i < bp.size(); i++) s.push_back({int(i) + 5, bp[i], gen[i]});
+    return s;
+}
+
+static void testAxisValues() {
+    pbwt::AxisOptions o = axisOptions();
+    {   // the 100 kb interval is scaled by 20000 / 100000
+        pbwt::SweepAxis up(sitesAt({0, 10000, 110000}, {0, 1, 3}), false, o);   // reversed: step 0 is the last site
+        CHECK(up.size() == 3 && up.locus(0) == 7 && up.locus(2) == 5);
+        CHECK(close(up.dist(2, 1), 1) && close(up.dist(2, 2), 1 + 2 * 0.2));
+        pbwt::SweepAxis down(sitesAt({0, 10000, 110000}, {0, 1, 3}), true, o);
+        CHECK(down.locus(0) == 5);
+        CHECK(close(down.dist(2, 1), 2 * 0.2) && close(down.dist(2, 2), 1 + 2 * 0.2));
+        o.unitDistance = true;
+        pbwt::SweepAxis unit(sitesAt({0, 10000, 110000}, {0, 1, 3}), true, o);
+        CHECK(close(unit.dist(2, 1), 0.2) && close(unit.dist(2, 2), 1.2));
+        o.unitDistance = false;
+    }
+    {   // same bp: not scaled; same genetic position: length 0
+        pbwt::SweepAxis a(sitesAt({100, 100, 200}, {1, 1.5, 1.5}), true, o);
+        CHECK(close(a.dist(1, 1), 0.5) && close(a.dist(2, 1), 0) && close(a.dist(2, 2), 0.5));
+    }
+    {   // gaps and edges; gaps of 300 kb (steps 1-2) and 400 kb (steps 3-4)
+        pbwt::SweepAxis a(sitesAt({0, 10, 300010, 300020, 700020, 700030}, {0, 1, 2, 3, 4, 5}), true, o);
+        CHECK(a.resolve(5, 1, false).stop == pbwt::Stop::Ok && a.resolve(5, 1, false).T == 1);
+        CHECK(a.resolve(5, 0, false).stop == pbwt::Stop::Ok);
+        CHECK(a.resolve(5, 2, false).stop == pbwt::Stop::Gap && a.resolve(5, 2, false).gapBp == 400000);
+        CHECK(a.resolve(5, 5, false).gapBp == 400000);
+        CHECK(a.resolve(3, 2, false).stop == pbwt::Stop::Gap && a.resolve(3, 2, false).gapBp == 300000);
+        CHECK(a.resolve(3, 1, false).stop == pbwt::Stop::Ok);
+        CHECK(a.resolve(3, 4, true).stop == pbwt::Stop::Gap);          // gap before edge
+        CHECK(a.resolve(3, pbwt::NO_STOP, true).stop == pbwt::Stop::Gap);
+        CHECK(a.resolve(1, 2, false).stop == pbwt::Stop::Edge);
+        CHECK(a.resolve(1, pbwt::NO_STOP, true).stop == pbwt::Stop::EdgeTruncated && a.resolve(1, 2, true).T == 1);
+        CHECK(a.resolve(0, 1, true).stop == pbwt::Stop::EdgeTruncated && a.resolve(0, 1, true).T == 0);
+    }
+    {   // a gap of exactly max-gap is allowed
+        pbwt::SweepAxis a(sitesAt({0, 200000}, {0, 1}), true, o);
+        CHECK(a.resolve(1, 1, false).stop == pbwt::Stop::Ok);
+    }
+    {   // maximum extension: the first site at or beyond the limit is included
+        o.maxExtend = 100;
+        pbwt::SweepAxis a(sitesAt({0, 50, 99, 100, 150}, {0, 1, 2, 3, 4}), true, o);
+        CHECK(a.maxOffset(4) == 3 && a.maxOffset(3) == 3 && a.maxOffset(2) == 3 && a.maxOffset(0) == 1);
+        o.maxExtend = 1;
+        pbwt::SweepAxis b(sitesAt({0, 50, 99}, {0, 1, 2}), true, o);
+        CHECK(b.maxOffset(2) == 1);
+        o.countLimit = true;
+        o.maxExtend = 2;
+        pbwt::SweepAxis c(sitesAt({0, 50, 99, 100}, {0, 1, 2, 3}), true, o);
+        CHECK(c.maxOffset(3) == 2 && c.maxOffset(2) == 2 && c.maxOffset(1) == 2 && c.maxOffset(0) == 1);
+    }
+}
+
+static void testIntegrate() {
+    const int n = rnd(1, 40);
+    vector<int> bp(n, 0);
+    vector<double> gen(n, 0);
+    for (int i = 1; i < n; i++) { bp[i] = bp[i - 1] + rnd(0, 40000); gen[i] = gen[i - 1] + rnd(0, 5) / 7.0; }
+    pbwt::AxisOptions o = axisOptions();
+    o.unitDistance = rnd(0, 1);
+    const bool down = rnd(0, 1);
+    pbwt::SweepAxis axis(sitesAt(bp, gen), down, o);
+    if (!down) { std::reverse(bp.begin(), bp.end()); std::reverse(gen.begin(), gen.end()); }
+    const int q = rnd(0, n - 1), T = rnd(0, q);
+    pbwt::ValueCurve v;
+    double x = 1;
+    for (int t = 0; t <= q + 1; t++) if (t == 0 || rnd(0, 3) == 0) { v.offset.push_back(t); v.value.push_back(x); x *= 0.8; }
+    double sum = 0;
+    for (int t = 1; t <= T; t++) {
+        const double d = std::abs(bp[q - t] - bp[q - t + 1]);
+        const double g = (o.unitDistance ? 1 : std::fabs(gen[q - t] - gen[q - t + 1])) * (d > o.gapScale ? o.gapScale / d : 1);
+        sum += 0.5 * (v.value[indexAt(v.offset, t - 1)] + v.value[indexAt(v.offset, t)]) * g;
+    }
+    CHECK(close(axis.integrate(v, q, T), sum));
+}
+
 int main() {
+    testAxisValues();
+    for (int r = 0; r < 2000; r++) testIntegrate();
     for (int r = 0; r < 300; r++) testMatrix(rnd(1, 70), rnd(1, 60), 2 + r % 2);
     // few haplotypes, many sites: ehh12Curve sorts by comparison when cap > 8M + 64
     for (int r = 0; r < 4; r++) testMatrix(rnd(2, 4), 130, 2 + r % 2);
