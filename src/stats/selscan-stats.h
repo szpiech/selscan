@@ -230,12 +230,17 @@ class SelscanStats {
         }
 
         /// Logs why an extension failed or was cut short, in the words of the
-        /// classic kernels.
-        void logStop(int locus, const pbwt::CoreResult &r){
+        /// classic kernels. Those of XP-EHH and XP-nSL (cross) word the
+        /// chromosome-edge warning differently.
+        void logStop(int locus, const pbwt::CoreResult &r, bool cross = false){
             const MapEntry &m = hm->mapData->mapEntries[locus];
             if (r.stop == pbwt::Stop::Gap){
                 (*flog) << "WARNING: Reached a gap of " << r.gapBp << "bp > " << p.MAX_GAP
                         << "bp. Skipping calculation at position " << m.physicalPos << " id: " << m.locusName << "\n";
+            }else if (cross && (r.stop == pbwt::Stop::Edge || r.stop == pbwt::Stop::EdgeTruncated)){
+                (*flog) << "WARNING: Reached chromosome edge before EHH decayed below " << p.EHH_CUTOFF << ".";
+                if (!p.TRUNC) (*flog) << " Skipping calculation at position " << m.physicalPos << " id: " << m.locusName;
+                (*flog) << "\n";
             }else if (r.stop == pbwt::Stop::Edge || r.stop == pbwt::Stop::EdgeTruncated){
                 (*flog) << "WARNING: Reached chromosome edge before EHH decayed below " << p.EHH_CUTOFF << ". position: "
                         << m.physicalPos << " id: " << m.locusName << (p.TRUNC ? "" : " Skipping calculation.") << "\n";

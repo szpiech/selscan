@@ -205,7 +205,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm pbwt-ihs pbwt-unphased"
+algorithm pbwt-ihs pbwt-unphased pbwt-xp"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -281,7 +281,8 @@ golden() {
     compare_table "pbwt:$name" "b_$name.$out" "$name" "$nohdr"
 }
 PBWT_CASES="ihs ihs-detail ihs-alt ihs-keep nsl ihs-hap nsl-thap ihs-tped ihs-gap nsl-gap ihs-gap100 nsl-gap100
-ihs-unphased ihs-unphased-keep nsl-unphased"
+ihs-unphased ihs-unphased-keep nsl-unphased
+xpehh xpehh-wagh xpnsl xpehh-unphased xpehh-alt xpehh-unphased-alt xpnsl-unphased xpehh-hap"
 
 golden ihs            ihs.out          -- --ihs --vcf p1.vcf.gz --pmap
 golden ihs-detail     ihs.out          -- --ihs --ihs-detail --vcf p1.vcf.gz --pmap
@@ -1232,6 +1233,63 @@ if selected pbwt-unphased; then
             identical "pbwt-unphased:multistat:$st$keep" bm.$st.out bs.$st.out
         done
     done
+fi
+
+if selected pbwt-xp; then
+    head -n 26 example.hap > xa.hap; tail -n 24 example.hap > xb.hap
+    XH="--hap xa.hap --ref xb.hap --map example.map"
+    for st in xpehh xpnsl; do for ph in "" --unphased; do
+        S="--$st $ph"; n=$st$ph
+        pm=; [ $st = xpehh ] && pm=--pmap
+        XV="--vcf p1.vcf.gz --vcf-ref p2.vcf.gz $pm"
+        both "pbwt-xp:trunc-ok:$n" $st.out $S --trunc-ok $XV
+        # under --alt the EHH of an all-unique sample, 1/n, can stay above the cutoff
+        both "pbwt-xp:alt-cutoff0.01:$n" $st.alt.out $S --alt --cutoff 0.01 --trunc-ok $XH
+        both "pbwt-xp:hap:$n" $st.out $S $XH
+        both "pbwt-xp:cutoff0.5:$n" $st.out $S --cutoff 0.5 $XH
+        both "pbwt-xp:short-limit:$n" $st.out $S --max-extend 20000 --max-extend-nsl 5 --threads 4 $XH
+        both "pbwt-xp:no-limit:$n" $st.out $S --max-extend 0 --max-extend-nsl 0 --threads 4 $XH
+        both "pbwt-xp:fixed-diff:$n" $st.out $S --vcf fd1.vcf --vcf-ref fd2.vcf $pm
+        if [ -z "$ph" ]; then
+            both "pbwt-xp:wagh:$n" $st.out $S --wagh --trunc-ok $XH
+            sizes="2,3 3,2 1,2 2,63"
+        else sizes="2,4 4,2 2,6"; fi
+        for z in $sizes; do
+            head -n ${z%,*} xa.hap > xs1.hap; tail -n ${z#*,} example2.p2.hap | awk '{NF=8324; print}' > xs2.hap
+            for w in "" $([ -z "$ph" ] && echo --wagh) --alt; do
+                e=$st.out; [ "$w" = --alt ] && e=$st.alt.out
+                MAY_BE_EMPTY=1 both "pbwt-xp:$z-haplotypes$w:$n" $e $S $w --trunc-ok --hap xs1.hap --ref xs2.hap --map example.map
+            done
+        done
+        for k in 1 2 3; do
+            first_loci $k; head -n 26 few$k.hap > fa.hap; tail -n 24 few$k.hap > fb.hap
+            MAY_BE_EMPTY=1 both "pbwt-xp:$k-loci:$n" $st.out $S --trunc-ok --hap fa.hap --ref fb.hap --map few$k.map
+        done
+        run x1.log $S --algorithm pbwt --threads 1 $XH --out x1
+        run x4.log $S --algorithm pbwt --threads 4 $XH --out x4
+        identical "pbwt-xp:threads:$n" x1.$st.out x4.$st.out
+        run ab.log $S --algorithm pbwt $XV --out ab
+        run ba.log $S --algorithm pbwt --vcf p2.vcf.gz --vcf-ref p1.vcf.gz $pm --out ba
+        xp_antisym "pbwt-xp:antisymmetry:$n" ab.$st.out ba.$st.out
+        for t in "" --trunc-ok; do
+            both "pbwt-xp:gap$t:$n" $st.out $S $t --hap xa.hap --ref xb.hap --map gap.map
+            grep ^WARNING bc.$st.log | sort > w1.txt; grep ^WARNING bp.$st.log | sort > w2.txt
+            identical "pbwt-xp:warnings$t:$n" w1.txt w2.txt
+            if grep -q "chromosome edge" w1.txt && grep -q "Reached a gap" w1.txt; then pass "pbwt-xp:warnings-raised$t:$n"
+            else fail "pbwt-xp:warnings-raised$t:$n" "no edge or no gap warning"; fi
+        done
+        # without limits most cores reach the edge one way and the gap the other;
+        # the first direction that fails is the one reported
+        run bc.log $S --alt --cutoff 0.001 --max-extend 0 --max-extend-nsl 0 --hap xa.hap --ref xb.hap --map gap.map --out bc
+        run bp.log $S --alt --cutoff 0.001 --max-extend 0 --max-extend-nsl 0 --hap xa.hap --ref xb.hap --map gap.map --algorithm pbwt --out bp
+        grep ^WARNING bc.$st.log | sort > w1.txt; grep ^WARNING bp.$st.log | sort > w2.txt
+        identical "pbwt-xp:warnings-order:$n" w1.txt w2.txt
+    done; done
+    run m.log --ihs --xpehh --algorithm pbwt --vcf p1.vcf.gz --vcf-ref p2.vcf.gz --pmap --out bm
+    run s.log --ihs --algorithm pbwt --vcf p1.vcf.gz --pmap --out bs
+    run s.log --xpehh --algorithm pbwt --vcf p1.vcf.gz --vcf-ref p2.vcf.gz --pmap --out bs
+    identical "pbwt-xp:multistat:ihs" bm.ihs.out bs.ihs.out
+    identical "pbwt-xp:multistat:xpehh" bm.xpehh.out bs.xpehh.out
 fi
 
 # ---------------------------------------------------------------- summary

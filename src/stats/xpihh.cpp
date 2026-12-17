@@ -604,6 +604,62 @@ pair<double, double> XPIHH::calc_ehh_unidirection(int locus,  bool downstream){
     return make_pair(ihh_p1, ihh_p2);
 }
 
+/// @brief Write the output row of a locus, unless it was skipped.
+void XPIHH::writeRow(int locus, const pair<double, double> &ihh_p1_p2)
+{
+    if (skipLocus(ihh_p1_p2)) return;
+    const MapEntry &m = hm->mapData->mapEntries[locus];
+    (*fout) << m.chr << "\t" << m.locusName << "\t"
+            << m.physicalPos << "\t"
+            << m.geneticPos << "\t"
+            << hm->hapData->calcFreq(locus) << "\t"
+            << ihh_p1_p2.first << "\t"
+            << hm->hapData2->calcFreq(locus) << "\t"
+            << ihh_p1_p2.second << "\t"
+            << log10(ihh_p1_p2.first / ihh_p1_p2.second) << endl;
+}
+
+/// @brief False if every haplotype (individual if unphased) of the pooled
+/// sample has the same allele (genotype).
+bool XPIHH::hasVariation(int locus)
+{
+    const int c0 = hm->hapData->get_n_c0(locus) + hm->hapData2->get_n_c0(locus);
+    const int c1 = hm->hapData->get_n_c1(locus) + hm->hapData2->get_n_c1(locus);
+    const int c2 = p.UNPHASED ? hm->hapData->get_n_c2(locus) + hm->hapData2->get_n_c2(locus) : 0;
+    return (c0 > 0) + (c1 > 0) + (c2 > 0) > 1;
+}
+
+/// @brief --algorithm pbwt: same loci and scores as calc_xpihh(), from one
+/// PBWT sweep of the pooled sample in each direction.
+void XPIHH::main_pbwt()
+{
+    const int nloci = hm->mapData->nloci;
+    std::vector<char> isCore(nloci);
+    for (int i = 0; i < nloci; i++) isCore[i] = hasVariation(i);
+
+    const PbwtScan scan = pbwtScan(pbwt::Kind::Cross, p.CALC_XPNSL, max_extend, false, isCore);
+
+    for (int i = 0; i < nloci; i++) {
+        auto logSkip = [&](const char* reason) {
+            (*flog) << "WARNING: " << reason << ". Skipping calculation at position " << hm->mapData->mapEntries[i].physicalPos
+                    << " id: " << hm->mapData->mapEntries[i].locusName << "\n";
+        };
+        if (!isCore[i]) {
+            logSkip("no variation");
+            continue;
+        }
+        const pbwt::CoreResult &up = scan.up[i], &down = scan.down[i];
+        logStop(i, up, true);
+        if (!scored(up)) continue;
+        logStop(i, down, true);
+        if (!scored(down)) continue;
+
+        const double ihh1 = down.v[0] + up.v[0], ihh2 = down.v[1] + up.v[1];
+        if (ihh1 == 0 || ihh2 == 0) logSkip("ihh is zero");
+        else writeRow(i, {ihh1, ihh2});
+    }
+}
+
 void XPIHH::main()
 {
     if(p.CALC_XPNSL){
@@ -631,24 +687,12 @@ void XPIHH::main()
     if (p.CALC_XP) (*fout) << "chr\tid\tpos\tgpos\tp1\tihh1\tp2\tihh2\txpehh\n";
     if (p.CALC_XPNSL) (*fout) << "chr\tid\tpos\tgpos\tp1\tsL1\tp2\tsL2\txpnsl\n";
 
-    if(numThreads==1){
+    if(p.ALGORITHM == "pbwt"){
+        main_pbwt();
+    }else if(numThreads==1){
         for (int i = 0; i < nloci; i++)
         {
-            pair<double, double> ihh_p1_p2 = calc_xpihh(i);
-            double ihh_p1 = ihh_p1_p2.first;
-            double ihh_p2 = ihh_p1_p2.second;
-            
-            if ( !skipLocus(ihh_p1_p2))
-            {
-                (*fout) << hm->mapData->mapEntries[i].chr << "\t" << hm->mapData->mapEntries[i].locusName << "\t"
-                        << hm->mapData->mapEntries[i].physicalPos << "\t"
-                        << hm->mapData->mapEntries[i].geneticPos << "\t"
-                        << hm->hapData->calcFreq(i) << "\t"  //<< freq1[i] << "\t"
-                        << ihh_p1 << "\t"
-                        << hm->hapData2->calcFreq(i) << "\t"  //<< freq2[i] << "\t"
-                        << ihh_p2 << "\t"
-                        << log10(ihh_p1 / ihh_p2) << endl;
-            }
+            writeRow(i, calc_xpihh(i));
         }
     }else{
         ThreadPool pool(p.numThreads);
@@ -662,21 +706,7 @@ void XPIHH::main()
         }
         int locus = 0;
         for(auto && result: results){ // this is a blocking call
-            pair<double, double> ihh_p1_p2 = result.get(); 
-            double ihh_p1 = ihh_p1_p2.first;
-            double ihh_p2 = ihh_p1_p2.second;
-
-            if (!skipLocus(ihh_p1_p2))
-            {
-                (*fout) << hm->mapData->mapEntries[locus].chr << "\t" << hm->mapData->mapEntries[locus].locusName << "\t"
-                        << hm->mapData->mapEntries[locus].physicalPos << "\t"
-                        << hm->mapData->mapEntries[locus].geneticPos << "\t"
-                        << hm->hapData->calcFreq(locus) << "\t"  //<< freq1[i] << "\t"
-                        << ihh_p1 << "\t"
-                        << hm->hapData2->calcFreq(locus) << "\t"  //<< freq2[i] << "\t"
-                        << ihh_p2 << "\t";
-                (*fout) << log10(ihh_p1 / ihh_p2) << endl;
-            }
+            writeRow(locus, result.get());
 
             locus++;
             if(locus>hm->mapData->nloci){

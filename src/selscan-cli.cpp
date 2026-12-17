@@ -444,8 +444,6 @@ void checkParameters(param_main &p){
         // both options are hidden and unfinished
         if (p.MULTI_CHR) HANDLE_ERROR_NOLOG(no + ARG_MULTI_CHR + ".");
         if (p.CALC_EHHS) HANDLE_ERROR_NOLOG(no + ARG_EHHS + ".");
-        if (p.CALC_XP) HANDLE_ERROR_NOLOG(no + ARG_XP + " yet.");
-        if (p.CALC_XPNSL) HANDLE_ERROR_NOLOG(no + ARG_XPNSL + " yet.");
         if (p.CALC_SOFT) HANDLE_ERROR_NOLOG(no + ARG_SOFT + " yet.");
     }
 

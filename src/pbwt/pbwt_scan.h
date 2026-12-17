@@ -45,7 +45,7 @@ struct CoreResult {
 
 struct ScanOptions {
     Kind kind;
-    bool nsl;                      // no EHH cutoff (nSL)
+    bool nsl;                      // no EHH cutoff (nSL; not used by Cross, as XP-nSL has one)
     bool alt, wagh, trunc;         // --alt, --wagh, --trunc-ok
     double cutoff;                 // --cutoff
     int threads;

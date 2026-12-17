@@ -45,6 +45,12 @@ const int MIN_CHUNK = 2000;        // sites; a chunk also repeats the sites its 
 double homozygosity(int64_t P, int m, bool alt) { return alt ? double(m) + 2.0 * double(P) : 2.0 * double(P); }
 double normalizer(int m, bool alt) { return alt ? double(m) * m : (m < 2 ? 0 : double(m) * (m - 1)); }
 
+void toHomozygosity(const StepCurve& c, int m, bool alt, double norm, ValueCurve& out) {
+    out.offset = c.offset;
+    out.value.resize(c.pairs.size());
+    for (size_t i = 0; i < c.pairs.size(); i++) out.value[i] = homozygosity(c.pairs[i], m, alt) / norm;
+}
+
 // EHH of m haplotypes with the same allele at the core. A class with no pairs
 // to compare (normalizer 0) has EHH 1 at the core and 0 beyond it.
 void toEhh(const StepCurve& c, int m, bool alt, ValueCurve& out) {
@@ -54,9 +60,7 @@ void toEhh(const StepCurve& c, int m, bool alt, ValueCurve& out) {
         out.value = {1, 0};
         return;
     }
-    out.offset = c.offset;
-    out.value.resize(c.pairs.size());
-    for (size_t i = 0; i < c.pairs.size(); i++) out.value[i] = homozygosity(c.pairs[i], m, alt) / norm;
+    toHomozygosity(c, m, alt, norm, out);
 }
 
 // EHH of m individuals that carry two different genotypes at the core: 1 at
@@ -87,10 +91,11 @@ int firstUnique(const StepCurve& c) {
 // One thread's sweep over part of the axis.
 class Worker {
 public:
-    Worker(const HapData& pop1, const SweepAxis& axis, const std::vector<char>& isCore,
+    Worker(const HapData& pop1, const HapData* pop2, const SweepAxis& axis, const std::vector<char>& isCore,
            const ScanOptions& opt, std::vector<CoreResult>& result)
-        : pop1(pop1), axis(axis), isCore(isCore), opt(opt), result(result),
-          M(pop1.nhaps), sym(M) {}
+        : pop1(pop1), pop2(pop2), axis(axis), isCore(isCore), opt(opt), result(result),
+          unphased(opt.kind == Kind::SingleUnphased || (opt.kind == Kind::Cross && pop1.unphased)),
+          M(pop1.nhaps + (pop2 ? pop2->nhaps : 0)), sym(M) {}
 
     // Scores the cores at steps lo..hi-1.
     void run(int lo, int hi) {
@@ -103,15 +108,29 @@ public:
             int lastCore = -1, lastT = 0;
             for (int q = start; q < hi; q++) {
                 loadSymbols(axis.locus(q));
-                pbwt.advance(sym.data(), opt.kind == Kind::SingleUnphased ? 3 : 2, q);
+                pbwt.advance(sym.data(), unphased ? 3 : 2, q);
                 if (q < q0 || !isCore[axis.locus(q)]) continue;
-                // Offsets beyond the limit are never needed; the cap guesses
+                // Offsets beyond the limit are never needed; the cap tells
                 // from the last core how many of them are.
                 const int limit = std::min(axis.maxOffset(q), q);
                 int cap = limit;
-                if (lastCore >= 0 && !opt.nsl) cap = std::min(limit, lastT + lastT / 4 + 8);
-                result[axis.locus(q)] = opt.kind == Kind::SingleUnphased ? singleUnphased(pbwt, q, cap, limit, lastT)
-                                                                         : single(pbwt, q, cap, limit, lastT);
+                CoreResult& r = result[axis.locus(q)];
+                switch (opt.kind) {
+                case Kind::Cross:
+                    // Haplotypes identical from here to the site where the last
+                    // core stopped are also identical from that core, so this
+                    // core stops there at the latest.
+                    if (lastCore >= 0) cap = std::min(limit, lastT + (q - lastCore));
+                    r = cross(pbwt, q, cap, limit, lastT);
+                    break;
+                case Kind::SingleUnphased:
+                    if (lastCore >= 0 && !opt.nsl) cap = std::min(limit, lastT + lastT / 4 + 8);   // a guess
+                    r = singleUnphased(pbwt, q, cap, limit, lastT);
+                    break;
+                default:
+                    if (lastCore >= 0 && !opt.nsl) cap = std::min(limit, lastT + lastT / 4 + 8);   // a guess
+                    r = single(pbwt, q, cap, limit, lastT);
+                }
                 lastCore = q;
             }
         }
@@ -120,11 +139,16 @@ public:
 
 private:
     void loadSymbols(int locus) {
-        const uint64_t* bits = pop1.hapEntries[locus].hapbitset->bits;
-        for (int h = 0; h < M; h++) sym[h] = (bits[h >> 6] >> (h & 63)) & 1;
-        if (opt.kind == Kind::SingleUnphased) {      // genotypes: xorbitset marks the 2s
-            const uint64_t* twos = pop1.hapEntries[locus].xorbitset->bits;
-            for (int h = 0; h < M; h++) sym[h] |= ((twos[h >> 6] >> (h & 63)) & 1) << 1;
+        load(pop1, locus, sym.data());
+        if (pop2) load(*pop2, locus, sym.data() + pop1.nhaps);
+    }
+
+    void load(const HapData& pop, int locus, uint8_t* out) const {
+        const uint64_t* bits = pop.hapEntries[locus].hapbitset->bits;
+        for (int h = 0; h < pop.nhaps; h++) out[h] = (bits[h >> 6] >> (h & 63)) & 1;
+        if (unphased) {      // genotypes: xorbitset marks the 2s
+            const uint64_t* twos = pop.hapEntries[locus].xorbitset->bits;
+            for (int h = 0; h < pop.nhaps; h++) out[h] |= ((twos[h >> 6] >> (h & 63)) & 1) << 1;
         }
     }
 
@@ -204,29 +228,64 @@ private:
         return r;
     }
 
+    // The pooled sample decides where the extension stops. Each population is
+    // integrated up to there, or until its own haplotypes are all different.
+    CoreResult cross(const Pbwt& pbwt, int q, int cap, int limit, int& lastT) {
+        const int T = findStop(q, cap, limit, lastT, [&](int c) {
+            builder.pooled(pbwt.order(), pbwt.div(), pop1.nhaps, q, c, pooled);
+            toEhh(pooled[2], M, opt.alt, ehh0);
+            return firstAtOrBelow(ehh0, opt.cutoff);
+        });
+
+        CoreResult r;
+        const Extent e = axis.resolve(q, T, opt.trunc);
+        r.stop = e.stop;
+        r.gapBp = e.gapBp;
+        if (e.stop == Stop::Ok || e.stop == Stop::EdgeTruncated) {
+            const HapData* pop[2] = {&pop1, pop2};
+            for (int i = 0; i < 2; i++) {
+                const int end = std::min(e.T, firstUnique(pooled[i]));
+                if (end == 0) continue;          // nothing to integrate, and the normalizer may be 0
+                const double norm = opt.wagh && !opt.alt ? waghNormalizer(*pop[i], axis.locus(q))
+                                                         : normalizer(pop[i]->nhaps, opt.alt);
+                toHomozygosity(pooled[i], pop[i]->nhaps, opt.alt, norm, ehh1);
+                r.v[i] = axis.integrate(ehh1, q, end);
+            }
+        }
+        return r;
+    }
+
+    // --wagh: pairs that carry the same allele at the core, times 2
+    static double waghNormalizer(const HapData& pop, int locus) {
+        const int n1 = pop.hapEntries[locus].hapbitset->num_1s;
+        return normalizer(n1, false) + normalizer(pop.nhaps - n1, false);
+    }
+
     const HapData& pop1;
+    const HapData* pop2;
     const SweepAxis& axis;
     const std::vector<char>& isCore;
     const ScanOptions& opt;
     std::vector<CoreResult>& result;
-    const int M;
+    const bool unphased;
+    const int M;                   // haplotypes (individuals if unphased) of all populations
     std::vector<uint8_t> sym;
     CurveBuilder builder;
-    StepCurve pairs0, pairs1, pairs2, pairs01, pairs12;
+    StepCurve pairs0, pairs1, pairs2, pairs01, pairs12, pooled[3];
     ValueCurve ehh0, ehh1, ehh2, complement;
 };
 
 }
 
-std::vector<CoreResult> scanDirection(const HapData& pop1, const HapData*,
+std::vector<CoreResult> scanDirection(const HapData& pop1, const HapData* pop2,
     const SweepAxis& axis, const std::vector<char>& isCore, const ScanOptions& opt) {
-    if (opt.kind != Kind::Single && opt.kind != Kind::SingleUnphased) throw std::logic_error("PBWT scan: statistic not implemented");
+    if (opt.kind == Kind::Ihh12) throw std::logic_error("PBWT scan: statistic not implemented");
 
     std::vector<CoreResult> result(isCore.size());
     const int n = axis.size();
     const int chunks = std::max(1, std::min(opt.threads, n / MIN_CHUNK));
     auto work = [&](int c) {
-        Worker(pop1, axis, isCore, opt, result).run(int(int64_t(n) * c / chunks), int(int64_t(n) * (c + 1) / chunks));
+        Worker(pop1, pop2, axis, isCore, opt, result).run(int(int64_t(n) * c / chunks), int(int64_t(n) * (c + 1) / chunks));
     };
     if (chunks == 1) {
         work(0);

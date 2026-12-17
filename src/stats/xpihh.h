@@ -177,6 +177,9 @@ class XPIHH : public SelscanStats{
 
     private:
        int max_extend;
+        void writeRow(int locus, const pair<double, double> &ihh_p1_p2);
+        bool hasVariation(int locus);
+        void main_pbwt();
         pair<double, double> calc_xpihh(int locus);
         pair<double, double> calc_ehh_unidirection(int locus, bool downstream);
         pair<double, double> calc_ehh_unidirection_unphased(int locus, bool downstream);
