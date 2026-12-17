@@ -228,14 +228,17 @@ golden() {
     if [ "$1" = noheader ]; then nohdr=1; shift; fi
     [ "$1" = -- ] && shift
     selected "$name" || return 0
-    run "$name.log" "$@" --out "g_$name"
+    # Goldens are recorded from, and first compared with, the classic
+    # algorithm (norm, --pi, --ehh and --ehh12 have no choice of algorithm).
+    local alg=
+    case " $(echo $PBWT_CASES) " in *" $name "*) alg="--algorithm classic" ;; esac
+    run "$name.log" "$@" $alg --out "g_$name"
     # A crash after the table is written still leaves a comparable table;
     # the exit status is checked separately so the two failures are distinct.
     if [ "$RC" -ne 0 ]; then fail "status:$name" "exit $RC"; else pass "status:$name"; fi
     compare_table "golden:$name" "g_$name.$out" "$name" "$nohdr"
-    # The same table must come out of --algorithm pbwt. Goldens are recorded
-    # from the classic algorithm only.
-    case " $(echo $PBWT_CASES) " in *" $name "*) ;; *) return 0 ;; esac
+    # The same table must come out of --algorithm pbwt.
+    [ -n "$alg" ] || return 0
     [ "$REGEN" = 1 ] && return 0
     run "b_$name.log" "$@" --algorithm pbwt --out "b_$name"
     if [ "$RC" -ne 0 ]; then fail "status:pbwt:$name" "exit $RC"; else pass "status:pbwt:$name"; fi
@@ -1081,15 +1084,28 @@ if selected algorithm; then
     echo '{"params": [{"algorithm": 3}]}' > al_bad.json
     rejects algorithm:json-bad 'al_bad.json params\[0\]: "algorithm" must be a string' --ihs --vcf p1.vcf.gz --pmap --multi-param al_bad.json
     run al1.log --ihs --vcf p1.vcf.gz --pmap --out al_d
-    run al2.log --ihs --vcf p1.vcf.gz --pmap --algorithm classic --out al_c
-    identical "algorithm:classic-default" al_d.ihs.out al_c.ihs.out
-    if grep -qx 'Algorithm: classic' al_d.ihs.log; then pass "algorithm:log"; else fail "algorithm:log" "no 'Algorithm: classic' line in the log"; fi
+    run al2.log --ihs --vcf p1.vcf.gz --pmap --algorithm pbwt --out al_b
+    identical "algorithm:pbwt-default" al_d.ihs.out al_b.ihs.out
+    if grep -qx 'Algorithm: pbwt' al_d.ihs.log; then pass "algorithm:log"; else fail "algorithm:log" "no 'Algorithm: pbwt' line in the log"; fi
+    # Options the PBWT does not support select classic unless pbwt was asked for
+    run al5.log --ihs --vcf p1.vcf.gz --pmap --multi-chr 1 --out al_m
+    run al6.log --ihs --vcf p1.vcf.gz --pmap --multi-chr 1 --algorithm classic --out al_n
+    identical "algorithm:multi-chr-default" al_m.ihs.out al_n.ihs.out
+    if grep -qx 'Algorithm: classic' al_m.ihs.log; then pass "algorithm:multi-chr-log"; else fail "algorithm:multi-chr-log" "no 'Algorithm: classic' line in the log"; fi
+    echo '{"params": [{"algorithm": "pbwt"}]}' > al_mc.json
+    rejects algorithm:multi-chr-json "does not support --multi-chr" --ihs --multi-chr 1 --vcf p1.vcf.gz --pmap --multi-param al_mc.json
+    run al7.log --ihs --vcf p1.vcf.gz --pmap --ehhs 29243 --out al_e; rc=$RC
+    run al8.log --ihs --vcf p1.vcf.gz --pmap --ehhs 29243 --algorithm classic --out al_f
+    if [ "$rc" -eq "$RC" ] && ! grep -q 'does not support' al7.log; then pass "algorithm:ehhs-default"
+    else fail "algorithm:ehhs-default" "exit $rc by default, $RC with classic"; fi
     # --pi, --ehh and --ehh12 have no PBWT version: same output, and a note
     run al3.log --pi --vcf p1.vcf.gz --pmap --out al_p
     run al4.log --pi --vcf p1.vcf.gz --pmap --algorithm pbwt --out al_q; rc=$RC
     identical "algorithm:pi-unchanged" al_p.pi.100bp.out al_q.pi.100bp.out
     if [ "$rc" -eq 0 ] && grep -q 'NOTE: --ehh, --ehh12 and --pi do not use the PBWT' al_q.pi.log; then pass "algorithm:note"
     else fail "algorithm:note" "exit $rc, or no NOTE in the log"; fi
+    if [ -s al_p.pi.log ] && ! grep -q 'NOTE: --ehh' al_p.pi.log; then pass "algorithm:no-note-by-default"
+    else fail "algorithm:no-note-by-default" "no log, or the NOTE although --algorithm was not given"; fi
 fi
 
 # first <n> rows / loci of the example haplotypes

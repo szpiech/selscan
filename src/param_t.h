@@ -22,7 +22,8 @@ struct param_main{
     string outFilename;
     string query;
     string query_ehh12;
-    string ALGORITHM = "classic";   // "classic" or "pbwt"
+    string ALGORITHM = "pbwt";   // "pbwt" or "classic"
+    bool ALGORITHM_SET = false;  // the user chose it (option or --multi-param file)
 
     bool TPED, VCF, THAP;
 

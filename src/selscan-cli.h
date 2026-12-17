@@ -80,8 +80,8 @@ selscan: ZA Szpiech and RD Hernandez (2014) MBE 31: 2824-2827.\n\
          ZA Szpiech (2024) Bioinformatics 40: btae006.\n\
          A Rahman, TQ Smith, and ZA Szpiech (2025). MBE, 42(11), msaf275.\n\
          A Rahman, TQ Smith, and ZA Szpiech (2026). HPGG, 6(2), 0005. https://doi.org/10.47248/hpgg2606020005\n\
-PBWT algorithm (--algorithm pbwt): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234\n\
-                                   R Durbin (2014) Bioinformatics 30: 1266-1272.\n\
+PBWT algorithm (the default): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234\n\
+                              R Durbin (2014) Bioinformatics 30: 1266-1272.\n\
 iHH12: R Torres et al. (2018) PLoS Genetics 15: e1007898.\n\
        N Garud et al. (2015) PLoS Genetics 11: 1–32.\n\
 nSL: A Ferrer-Admetlla et al. (2014) MBE 31: 1275-1291.\n\
@@ -115,17 +115,17 @@ To calculate XP-EHH:\n\
 \n\
 ./selscan --xpehh --vcf <vcf> --vcf-ref <vcf> --map <mapfile> --out <outfile>\n";
 
-// Written to the log of every --algorithm pbwt run.
+// Written to the log of every run that uses the PBWT.
 const string PBWT_CITATION = "PBWT algorithm: J-X Han and A Manica (2026) tidygensel and gensel: exact EHH-based selection scans\n\
   with the positional Burrows-Wheeler transform. bioRxiv 2026.12.15.774234. https://doi.org/10.64898/2026.12.15.774234\n\
   R Durbin (2014) Efficient haplotype matching and storage using the positional Burrows-Wheeler transform (PBWT).\n\
   Bioinformatics 30: 1266-1272. https://doi.org/10.1093/bioinformatics/btu014";
 
 const string ARG_ALGORITHM = "--algorithm";
-const string DEFAULT_ALGORITHM = "classic";
-const string HELP_ALGORITHM = "Algorithm for iHS, nSL, XP-EHH, XP-nSL and iHH12: classic (extend\n\
-\thaplotypes from each core) or pbwt (positional Burrows-Wheeler transform;\n\
-\tHan and Manica 2026). Both give the same scores. EHH, EHH12 and pi\n\
+const string DEFAULT_ALGORITHM = "pbwt";
+const string HELP_ALGORITHM = "Algorithm for iHS, nSL, XP-EHH, XP-nSL and iHH12: pbwt (positional\n\
+\tBurrows-Wheeler transform; Han and Manica 2026) or classic (extend\n\
+\thaplotypes from each core). Both give the same scores. EHH, EHH12 and pi\n\
 \talways use classic.";
 
 const string ARG_THREAD = "--threads";

@@ -1,5 +1,5 @@
 <!-- badges: start -->
-[![Version](https://img.shields.io/badge/version-3.1.0-green.svg)](https://shields.io/)
+[![Version](https://img.shields.io/badge/version-3.2.0-green.svg)](https://shields.io/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Bioconda downloads](https://img.shields.io/conda/dn/bioconda/selscan.svg?label=bioconda%20downloads)](https://anaconda.org/bioconda/selscan)
 [![Bioconda version](https://img.shields.io/conda/vn/bioconda/selscan.svg)](https://anaconda.org/bioconda/selscan)
@@ -78,7 +78,7 @@ Missing genotypes are not allowed, and selscan stops with an error at any '.' al
 
 ```
 
-selscan v3.1.0 -- a program to calculate EHH-based scans for positive selection in genomes.
+selscan v3.2.0 -- a program to calculate EHH-based scans for positive selection in genomes.
 Source code and binaries can be found at <https://www.github.com/szpiech/selscan>.
 
 selscan currently implements EHH, iHS, XP-EHH, XP-nSL, iHH12 and nSL.
@@ -89,8 +89,8 @@ selscan: ZA Szpiech and RD Hernandez (2014) MBE 31: 2824-2827.
          ZA Szpiech (2024) Bioinformatics 40: btae006.
          A Rahman, TQ Smith, and ZA Szpiech (2025). MBE, 42(11), msaf275.
          A Rahman, TQ Smith, and ZA Szpiech (2026). HPGG, 6(2), 0005. https://doi.org/10.47248/hpgg2606020005
-PBWT algorithm (--algorithm pbwt): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234
-                                   R Durbin (2014) Bioinformatics 30: 1266-1272.
+PBWT algorithm (the default): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234
+                              R Durbin (2014) Bioinformatics 30: 1266-1272.
 iHH12: R Torres et al. (2018) PLoS Genetics 15: e1007898.
        N Garud et al. (2015) PLoS Genetics 11: 1–32.
 nSL: A Ferrer-Admetlla et al. (2014) MBE 31: 1275-1291.
@@ -126,11 +126,11 @@ To calculate XP-EHH:
 
 ----------Command Line Arguments----------
 
---algorithm <string>: Algorithm for iHS, nSL, XP-EHH, XP-nSL and iHH12: classic (extend
-	haplotypes from each core) or pbwt (positional Burrows-Wheeler transform;
-	Han and Manica 2026). Both give the same scores. EHH, EHH12 and pi
+--algorithm <string>: Algorithm for iHS, nSL, XP-EHH, XP-nSL and iHH12: pbwt (positional
+	Burrows-Wheeler transform; Han and Manica 2026) or classic (extend
+	haplotypes from each core). Both give the same scores. EHH, EHH12 and pi
 	always use classic.
-	Default: classic
+	Default: pbwt
 
 --alt <bool>: Set this flag to calculate homozygosity based on the sum of the
 	squared haplotype frequencies in the observed data instead of using
@@ -299,8 +299,8 @@ in the construction of your haplotypes please use the --keep-low-freq flag.
             ZA Szpiech (2024) Bioinformatics 40: btae006.
             A Rahman, TQ Smith, and ZA Szpiech (2025). MBE, 42(11), msaf275.
             A Rahman, TQ Smith, and ZA Szpiech (2026). HPGG, 6(2), 0005. https://doi.org/10.47248/hpgg2606020005.
-    PBWT algorithm (--algorithm pbwt): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234
-                                       R Durbin (2014) Bioinformatics 30: 1266-1272.
+    PBWT algorithm (the default): J-X Han and A Manica (2026) bioRxiv. https://doi.org/10.64898/2026.12.15.774234
+                                  R Durbin (2014) Bioinformatics 30: 1266-1272.
     iHH12: R Torres et al. (2018) PLoS Genetics 15: e1007898.
         N Garud et al. (2015) PLoS Genetics 11: 1–32.
     nSL: A Ferrer-Admetlla et al. (2014) MBE 31: 1275-1291.
@@ -422,8 +422,8 @@ in the construction of your haplotypes please use the --keep-low-freq flag.
 
 ## 📝 Change Log
 ```
-Unreleased
-    - NEW: --algorithm pbwt computes iHS, nSL, XP-EHH, XP-nSL and iHH12 with the positional Burrows-Wheeler transform (Han and Manica 2026, https://doi.org/10.64898/2026.12.15.774234). Scores are the same as with the default, --algorithm classic. On 2,000 haplotypes x 20,000 loci, whole runs were 7-12 times faster with one thread and 2-4 times faster with eight.
+Unreleased - selscan v3.2.0: Much faster scans with the positional Burrows-Wheeler transform.
+    - NEW: --algorithm pbwt, now the default, computes iHS, nSL, XP-EHH, XP-nSL and iHH12 with the positional Burrows-Wheeler transform (Han and Manica 2026, https://doi.org/10.64898/2026.12.15.774234). Scores are the same as with --algorithm classic, the method of earlier versions, except that the last printed digit can differ. On 2,000 haplotypes x 20,000 loci, whole runs were 7-12 times faster with one thread and 2-4 times faster with eight.
     - Fixed: iHH12 at monomorphic loci, which only --maf 0 keeps, counted one haplotype group too many. Scores there were wrong, and small samples could crash.
     - Fixed: --ehh12 at a monomorphic locus could write past the end of an array.
     - Fixed: --unphased with one or two individuals wrote past the end of an array.

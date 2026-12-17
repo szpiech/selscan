@@ -5,6 +5,6 @@
 #ifndef __SELSCAN_VERSION_H__
 #define __SELSCAN_VERSION_H__
 
-#define SELSCAN_VERSION "3.1.0"
+#define SELSCAN_VERSION "3.2.0"
 
 #endif

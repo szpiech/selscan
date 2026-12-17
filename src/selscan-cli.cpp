@@ -225,6 +225,7 @@ void getBaseParamFromCmdLine(param_t& params, param_main &p){
 
     p.numThreads = params.getIntFlag(ARG_THREAD);
     p.ALGORITHM = params.getStringFlag(ARG_ALGORITHM);
+    p.ALGORITHM_SET = params.flagWasSet(ARG_ALGORITHM);
     p.SCALE_PARAMETER = params.getIntFlag(ARG_GAP_SCALE);
     p.MAX_GAP = params.getIntFlag(ARG_MAX_GAP);
 
@@ -291,6 +292,9 @@ void getBaseParamFromCmdLine(param_t& params, param_main &p){
         validate_positions_ehhs(p.EHHS_RANGES); // error will be thrown if ranges are invalid
         p.CALC_EHHS = true;
     }
+    // The PBWT supports neither of these two hidden options, so they use classic
+    // unless pbwt was asked for, which checkParameters() rejects.
+    if (!p.ALGORITHM_SET && (p.MULTI_CHR || p.CALC_EHHS)) p.ALGORITHM = "classic";
     if(p.CALC_EHHS && !(p.CALC_IHS || p.CALC_NSL)){
        p.CALC_IHS = true; // if ehhs is requested, also calculate ihs
        cerr << "WARNING: In current implementation, --ehhs flag also triggers computation of iHS.\n";
@@ -639,7 +643,10 @@ void jsonParse(param_main &base_p, vector<param_main> &multi_params){
         if (param.contains(MAF)) p.MAF = param[MAF].get<double>();
         if (param.contains(MAX_EXTEND)) p.MAX_EXTEND = param[MAX_EXTEND].get<int>();
         if (param.contains(MAX_EXTEND_NSL)) p.MAX_EXTEND_NSL = param[MAX_EXTEND_NSL].get<int>();
-        if (param.contains(ALGORITHM)) p.ALGORITHM = param[ALGORITHM].get<string>();
+        if (param.contains(ALGORITHM)) {
+            p.ALGORITHM = param[ALGORITHM].get<string>();
+            p.ALGORITHM_SET = true;
+        }
         if (param.contains(CUTOFF)) p.EHH_CUTOFF = param[CUTOFF].get<double>();
         checkParameters(p);
         multi_params.push_back(p);

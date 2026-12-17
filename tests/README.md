@@ -34,7 +34,9 @@ Runtime is about 90 s on a laptop. Needs only bash, awk, gzip, cmp and diff.
   both algorithms on the harder settings (no limits, very few haplotypes or
   loci, gaps, all haplotypes unique) and compare the scores and the WARNING
   lines of the log. Floats may also differ by 1e-9 absolute, for scores that
-  are zero up to rounding. Goldens are only ever recorded from `classic`.
+  are zero up to rounding. Goldens are only ever recorded from `classic`
+  (the golden cases pass `--algorithm classic`); all other cases that do not name
+  an algorithm run the default, `pbwt`.
 - **status**: bad input exits 1 with a message rather than crashing.
 
 Fixtures (a map with an inserted gap, VCFs with planted fixed differences, TPED
