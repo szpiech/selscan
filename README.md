@@ -423,7 +423,7 @@ in the construction of your haplotypes please use the --keep-low-freq flag.
 ## 📝 Change Log
 ```
 Unreleased - selscan v3.2.0: Much faster scans with the positional Burrows-Wheeler transform.
-    - NEW: --algorithm pbwt, now the default, computes iHS, nSL, XP-EHH, XP-nSL and iHH12 with the positional Burrows-Wheeler transform (Han and Manica 2026, https://doi.org/10.64898/2026.12.15.774234). Scores are the same as with --algorithm classic, the method of earlier versions, except that the last printed digit can differ. On 2,000 haplotypes x 20,000 loci, whole runs were 7-12 times faster with one thread and 2-4 times faster with eight.
+    - NEW: --algorithm pbwt, now the default, computes iHS, nSL, XP-EHH, XP-nSL and iHH12 with the positional Burrows-Wheeler transform (Han and Manica 2026, https://doi.org/10.64898/2026.12.15.774234). Scores are the same as with --algorithm classic, the method of earlier versions, except that the last printed digit can differ. On 10,000 individuals x 1,000,000 sites, whole runs were 13-49 times faster with one thread and 11-42 times faster with eight; on 2,000 haplotypes x 20,000 loci, 7-14 times faster with one thread and 2-5 times faster with eight.
     - NEW: --threads also speeds up reading VCF files, which was the slowest step of large PBWT runs.
     - NEW: A VCF file with a second #CHROM header that has a different number of samples is an error.
     - Fixed: iHH12 at monomorphic loci, which only --maf 0 keeps, counted one haplotype group too many. Scores there were wrong, and small samples could crash.
