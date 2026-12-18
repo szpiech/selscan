@@ -67,7 +67,7 @@ jobs:
       - name: Test
         run: |
           set -euxo pipefail
-          make -C src check
+          make -C src check STATIC=1 CXXFLAGS="-O3 -Werror" CPPFLAGS=-I/opt/zlib/include LDFLAGS=-L/opt/zlib/lib
       - name: Package
         run: |
           set -euxo pipefail
@@ -106,7 +106,7 @@ jobs:
       - name: Test
         run: |
           set -euxo pipefail
-          make -C src check
+          make -C src check UNIVERSAL=1 MACOS_MIN=11.0 CXXFLAGS="-O3 -Werror"
           if arch -x86_64 /usr/bin/true 2> /dev/null; then
             printf '#!/bin/sh\nexec arch -x86_64 "%s" "$@"\n' "$PWD/src/selscan" > selscan-x86_64
             chmod +x selscan-x86_64
@@ -157,7 +157,7 @@ jobs:
       - name: Test
         run: |
           set -euxo pipefail
-          make -C src check
+          make -C src check STATIC=1 CXXFLAGS="-O3 -Werror"
       - name: Package
         run: |
           set -euxo pipefail

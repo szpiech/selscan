@@ -34,7 +34,7 @@ jobs:
       - name: Test
         run: |
           set -euxo pipefail
-          make -C src check
+          make -C src check CXX=${{ matrix.cxx }} CXXFLAGS="-O3 -Werror"
 
   sanitizers:
     runs-on: ubuntu-latest
@@ -55,7 +55,7 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1
         run: |
           set -euxo pipefail
-          make -C src check
+          make -C src check CXXFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined" LDFLAGS="-fsanitize=address,undefined"
 
   macos:
     runs-on: macos-latest
@@ -70,7 +70,7 @@ jobs:
       - name: Test (native slice)
         run: |
           set -euxo pipefail
-          make -C src check
+          make -C src check UNIVERSAL=1 MACOS_MIN=11.0 CXXFLAGS="-O3 -Werror"
       - name: Test (x86_64 slice, if Rosetta is installed)
         run: |
           set -euxo pipefail
@@ -105,4 +105,4 @@ jobs:
       - name: Test
         run: |
           set -euxo pipefail
-          make -C src check
+          make -C src check STATIC=1 CXXFLAGS="-O3 -Werror"
