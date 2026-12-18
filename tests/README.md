@@ -124,8 +124,8 @@ classic; for XP-EHH, 3.0-3.1 GB, 9.8 GB and 3.0-3.3 GB.
 
 Each program gave the same output at 1, 8, 16 and 24 threads, and the three
 programs scored the same loci (282,312 for iHS, 283,120 for nSL, 283,142 for
-iHH12, 999,739 for XP-EHH). At loci both programs score, unstandardised
-scores agree to printed precision.
+iHH12, 999,739 for XP-EHH). At every one of these loci, the unstandardised
+scores of the three programs agree to printed precision.
 
 On three smaller data sets (2,000 haplotypes x 20,000 and x 100,000 loci;
 10,000 haplotypes x 20,000 loci), from 1 to 24 threads, scores agreed in the
