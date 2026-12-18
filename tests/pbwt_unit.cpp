@@ -2,6 +2,7 @@
 // check`) in src/. Exits 1 at the first failed check.
 
 #include <atomic>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -342,6 +343,31 @@ static void testChunkReader() {
     }
 }
 
+// After one call with a large cap, small calls must not walk the whole offset
+// range again: compare their time with that of a builder that never saw it.
+static void testCollectAfterLargeCap() {
+    const int M = 40, q = 30, reps = 100000;
+    vector<int> d(M);
+    for (int i = 0; i < M; i++) d[i] = q + 1 - (i * 7) % 20;   // offsets 1..20
+    auto run = [&](pbwt::CurveBuilder& cb) {
+        pbwt::StepCurve c;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int r = 0; r < reps; r++) cb.block(d, 0, M, q, 25, c);
+        CHECK(c.offset.size() > 1);
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    };
+    pbwt::CurveBuilder fresh, used;
+    pbwt::StepCurve big, small;
+    used.block(d, 0, M, q, 4000000, big);
+    fresh.block(d, 0, M, q, 25, small);
+    CHECK(big.offset == small.offset && big.pairs == small.pairs);
+    const double base = run(fresh), after = run(used);
+    if (after > 5 * base + 0.2) {
+        std::fprintf(stderr, "small blocks after a large cap: %.3f s, without: %.3f s\n", after, base);
+        CHECK(after <= 5 * base + 0.2);
+    }
+}
+
 int main() {
     std::streambuf* out = std::cout.rdbuf(nullptr);     // the loader and the bar print here
     testProgressBarError();
@@ -353,6 +379,7 @@ int main() {
     std::cout.rdbuf(out);
     testChunkReader();
     testAxisValues();
+    testCollectAfterLargeCap();
     for (int r = 0; r < 2000; r++) testIntegrate();
     for (int r = 0; r < 300; r++) testMatrix(rnd(1, 70), rnd(1, 60), 2 + r % 2);
     // few haplotypes, many sites: ehh12Curve sorts by comparison when cap > 8M + 64
