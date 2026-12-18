@@ -167,7 +167,7 @@ norm-ihs norm-nsl norm-xpehh norm-ihh12 norm-ihs-bpwin
 threads multistat multiparam xp-swap maxgap xp-fixed-diff tped-equiv
 hap-reader input-format edge-decay xp-intersect norm-invariants maf-symmetry pi-edges xp-validate
 norm-robust errors numeric-args arg-messages ehh-unphased-multi help
-algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12 few-individuals ehh12-monomorphic citations"
+algorithm pbwt-ihs pbwt-unphased pbwt-xp pbwt-ihh12 few-individuals ehh12-monomorphic vcf-threads citations"
 
 if [ "$LIST" = 1 ]; then for c in $CASES; do echo "$c"; done; exit 0; fi
 if [ ! -x "$BIN" ]; then echo "ERROR: no binary at $BIN (run make in src/ first)." >&2; exit 70; fi
@@ -1384,14 +1384,18 @@ if selected vcf-threads; then
     # Several threads parse a VCF in pieces. What depends on the order of the
     # records must not depend on the number of threads: duplicated positions
     # (many here, so that some are split over two pieces), the skip counts in
-    # the log, and which error is reported when there are several.
+    # the log, and which error is reported when there are several. Runs with
+    # more than one thread read pieces of 256 bytes, so that most records are
+    # split over two pieces.
     gzip -dc p1.vcf.gz | awk -F'\t' -v OFS='\t' '/^#/ {print; next} {n++; print} n%3==0 {$3=$3 "b"; print}' > vt1.vcf
     awk -F'\t' -v OFS='\t' '/^#/ {print; next} {n++; $4="A"; $5="C"} n%5==0 {$4="AT"} n%7==0 {$12=".|."} {print}' vt1.vcf > vt2.vcf
     gzip -dc p2.vcf.gz | awk -F'\t' -v OFS='\t' '/^#/ {print; next} {$4="A"; $5="C"; print}' > vt3.vcf
     vt() { # name, then options
         local name="$1" t; shift
         for t in 1 2 7; do
+            [ $t = 1 ] || export SELSCAN_VCF_CHUNK_BYTES=256
             run vt.log "$@" --threads $t --out vt_$t
+            unset SELSCAN_VCF_CHUNK_BYTES
             grep -E '^(Loading|Removed|Dropped|After)' vt.log > vt_$t.txt; cat vt_$t.*.out >> vt_$t.txt 2>/dev/null; rm -f vt_$t.*.out
         done
         if [ "$(wc -l < vt_1.txt)" -gt 100 ]; then identical "vcf-threads:$name-2" vt_1.txt vt_2.txt; identical "vcf-threads:$name-7" vt_1.txt vt_7.txt
@@ -1404,12 +1408,14 @@ if selected vcf-threads; then
     n=$(grep -vc '^#' vt3.vcf)
     awk -F'\t' -v OFS='\t' -v n="$n" '/^#/ {print; next} {r++} r>n/2 {$10="2|0"} r==int(n/2)+1 {$11="1"; $10="0|1"; want=$2} {print} END {print want > "vt_pos.txt"}' vt3.vcf > vt4.vcf
     for t in 1 7; do
+        [ $t = 1 ] || export SELSCAN_VCF_CHUNK_BYTES=256
         run vt_e$t.log --ihs --vcf vt4.vcf --pmap --threads $t --out vt_e; rc=$RC
+        unset SELSCAN_VCF_CHUNK_BYTES
         if [ "$rc" -eq 1 ] && [ "$(grep -c '^\[ERROR\]' vt_e$t.log)" = 1 ] && grep -q "Haploid genotype '1' at pos $(cat vt_pos.txt) " vt_e$t.log
         then pass "vcf-threads:first-error-$t"; else fail "vcf-threads:first-error-$t" "exit $rc: $(grep ERROR vt_e$t.log | head -n 1)"; fi
     done
     { grep '^##' vt3.vcf; grep '^#CHROM' vt3.vcf; grep -v '^#' vt3.vcf; grep '^#CHROM' vt3.vcf | cut -f1-12; } > vt5.vcf
-    run vt5.log --ihs --vcf vt5.vcf --pmap --out vt_h
+    SELSCAN_VCF_CHUNK_BYTES=256 run vt5.log --ihs --vcf vt5.vcf --pmap --threads 3 --out vt_h
     if [ "$RC" -eq 1 ] && grep -q 'second #CHROM header' vt5.log; then pass "vcf-threads:second-header"
     else fail "vcf-threads:second-header" "exit $RC"; fi
 fi

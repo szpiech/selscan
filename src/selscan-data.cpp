@@ -4,6 +4,7 @@
 #include "gzlinereader.h"
 #include "thread_pool.h"
 #include <set>
+#include <cstdlib>
 
 void HapMap::initParamsInHap(HapData &hapData){
     hapData.MISSING_ALLOWED = p.MISSING_ALLOWED;
@@ -534,8 +535,20 @@ namespace {
 
 constexpr int VCF_MAP_COLS = 9;                 // fixed VCF columns before the genotype fields
 #ifndef VCF_CHUNK_BYTES
-#define VCF_CHUNK_BYTES (1 << 19)               // a small value tests records split over chunks
+#define VCF_CHUNK_BYTES (1 << 19)
 #endif
+
+// The size of the pieces a VCF is read in. The environment variable
+// SELSCAN_VCF_CHUNK_BYTES sets it, for tests that split records over pieces.
+size_t vcfChunkBytes() {
+    const char* s = std::getenv("SELSCAN_VCF_CHUNK_BYTES");
+    if (s && *s) {
+        char* end = nullptr;
+        const unsigned long long n = std::strtoull(s, &end, 10);
+        if (*end == '\0' && n > 0) return size_t(n);
+    }
+    return VCF_CHUNK_BYTES;
+}
 
 }
 
@@ -801,7 +814,7 @@ string HapMap::mergeVCFChunk(ParsedChunk &chunk, const string &filename, bool xp
 VCFRecords HapMap::readVCFRecords(const string &filename, bool xp, bool captureMap)
 {
     VCFRecords rs;
-    GzChunkReader fin(filename.c_str(), VCF_CHUNK_BYTES);
+    GzChunkReader fin(filename.c_str(), vcfChunkBytes());
     if (fin.fail()) {
         HANDLE_ERROR("Failed to open " + filename + " for reading.");
     }
