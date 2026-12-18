@@ -61,10 +61,9 @@ private:
     std::vector<Edge> kept, stack;
     std::vector<int64_t> drop;     // pairs lost at each offset, ncurves per offset
     std::vector<uint64_t> used;    // bitset of the offsets with a drop
-    int top = -1;                  // largest offset with a drop, -1 if none
 
     void reserveOffsets(int cap, int ncurves);
-    void collect(int ncurves, const int64_t* pairs0, StepCurve* const* out);
+    void collect(int ncurves, const int64_t* pairs0, int top, StepCurve* const* out);
 };
 
 // P(t) of two disjoint sets with no matching pairs between them.

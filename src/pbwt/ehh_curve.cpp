@@ -38,10 +38,10 @@ void CurveBuilder::reserveOffsets(int cap, int ncurves) {
     if (used.size() < n / 64 + 1) used.resize(n / 64 + 1, 0);
 }
 
-// Read the drops in increasing order of offset, and clear them. Only the words
-// up to the largest offset with a drop are read: the bitset keeps the size of
-// the largest cap seen, which can be far beyond this curve.
-void CurveBuilder::collect(int ncurves, const int64_t* pairs0, StepCurve* const* out) {
+// Read the drops in increasing order of offset, and clear them. No drop lies
+// beyond top: only the words up to it are read, since the bitset keeps the
+// size of the largest cap seen.
+void CurveBuilder::collect(int ncurves, const int64_t* pairs0, int top, StepCurve* const* out) {
     int64_t P[3];
     for (int c = 0; c < ncurves; c++) {
         P[c] = pairs0[c];
@@ -49,7 +49,6 @@ void CurveBuilder::collect(int ncurves, const int64_t* pairs0, StepCurve* const*
         out[c]->pairs.assign(1, P[c]);
     }
     const size_t words = top < 0 ? 0 : size_t(top >> 6) + 1;
-    top = -1;
     for (size_t w = 0; w < words; w++) {
         uint64_t bits = used[w];
         used[w] = 0;
@@ -94,7 +93,6 @@ void CurveBuilder::block(const std::vector<int>& div, int lo, int hi, int q, int
         const int left = n > 0 ? stack[n - 1].u : lo;
         drop[e.offset] += int64_t(e.u - left) * (right - e.u);
         used[e.offset >> 6] |= uint64_t(1) << (e.offset & 63);
-        top = std::max(top, e.offset);
     };
     for (int i = 0; i < K; i++) {
         while (n > 0 && kept[i].offset <= stack[n - 1].offset) pop(kept[i].u);
@@ -104,7 +102,7 @@ void CurveBuilder::block(const std::vector<int>& div, int lo, int hi, int q, int
 
     const int64_t pairs0 = choose2(hi - lo);
     StepCurve* const o[1] = {&out};
-    collect(1, &pairs0, o);
+    collect(1, &pairs0, std::min(cap, q + 1), o);   // an offset is q + 1 - div[u] <= q + 1
 }
 
 void CurveBuilder::pooled(const std::vector<int>& order, const std::vector<int>& div,
@@ -137,7 +135,6 @@ void CurveBuilder::pooled(const std::vector<int>& order, const std::vector<int>&
         x[1] += (l - l1) * (r - r1);
         x[2] += l * r;
         used[e.offset >> 6] |= uint64_t(1) << (e.offset & 63);
-        top = std::max(top, e.offset);
     };
     int blockU = 0, blockBefore = 0;      // start of the current core-allele block
     auto endBlock = [&](int u, int b) {
@@ -156,7 +153,7 @@ void CurveBuilder::pooled(const std::vector<int>& order, const std::vector<int>&
     endBlock(M, before);
 
     StepCurve* const o[3] = {&out[0], &out[1], &out[2]};
-    collect(3, pairs0, o);
+    collect(3, pairs0, std::min(limit, q + 1), o);
 }
 
 void addCurves(const StepCurve& a, const StepCurve& b, StepCurve& out) {
