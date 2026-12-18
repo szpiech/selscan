@@ -563,7 +563,7 @@ struct ParsedRecord {
     uint64_t refalt_hash = 0;                   // XP only: FNV-1a of REF<TAB>ALT
     int number_of_1s = 0, number_of_2s = 0;
     std::unique_ptr<MyBitset> hap, xr;          // empty if removed by a filter
-    const char *chr[2], *posText[2], *id[2];    // begin and end, in the text of the chunk
+    const char *chr[2] = {}, *posText[2] = {}, *id[2] = {};   // begin and end, in the text of the chunk
 };
 
 struct ParsedChunk {
